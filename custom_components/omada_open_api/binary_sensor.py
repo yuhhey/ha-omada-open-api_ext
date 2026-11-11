@@ -16,8 +16,16 @@ from homeassistant.helpers.entity import (  # type: ignore[attr-defined]
     EntityCategory,
 )
 
-from .const import CONF_ENABLE_VPN_SENSORS, DOMAIN, ICON_POWER_SAVE, ICON_STATUS
+from .budget import is_exceeded
+from .const import (
+    CONF_ENABLE_VPN_SENSORS,
+    DOMAIN,
+    ICON_BUDGET,
+    ICON_POWER_SAVE,
+    ICON_STATUS,
+)
 from .coordinator import (
+    OmadaBudgetCoordinator,
     OmadaClientCoordinator,
     OmadaSiteCoordinator,
     OmadaWanSpeedTestCoordinator,
@@ -109,7 +117,7 @@ VPN_PEER_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
 )
 
 
-async def async_setup_entry(
+async def async_setup_entry(  # pylint: disable=too-many-statements
     hass: HomeAssistant,
     entry: OmadaConfigEntry,
     async_add_entities: AddEntitiesCallback,
@@ -246,6 +254,28 @@ async def async_setup_entry(
 
         _async_check_new_clients()
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
+
+    _setup_wifi_budget_binary_sensors(rd.budget_coordinator, async_add_entities)
+
+
+def _setup_wifi_budget_binary_sensors(
+    coordinator: OmadaBudgetCoordinator | None,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Create one budget-exceeded binary sensor per configured person.
+
+    The set of budgeted persons is fixed at config time, so this needs no
+    dynamic-discovery listener, unlike the device/client binary sensors above.
+    A no-op when the budget feature isn't configured.
+    """
+    if coordinator is None:
+        return
+    entities: list[BinarySensorEntity] = [
+        OmadaPersonBudgetExceededSensor(coordinator, person_entity_id)
+        for person_entity_id in coordinator.persons
+    ]
+    if entities:
+        async_add_entities(entities)
 
 
 def _setup_wan_speed_test_running_sensors(
@@ -493,6 +523,49 @@ class OmadaClientBinarySensor(
             return False
 
         return self.entity_description.available_fn(client_data)
+
+
+class OmadaPersonBudgetExceededSensor(
+    OmadaEntity[OmadaBudgetCoordinator],
+    BinarySensorEntity,
+):
+    """Whether a tracked person's daily Wi-Fi budget is used up."""
+
+    _attr_icon = ICON_BUDGET
+    _attr_translation_key = "wifi_budget_exceeded"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self, coordinator: OmadaBudgetCoordinator, person_entity_id: str
+    ) -> None:
+        """Initialize the budget-exceeded sensor for `person_entity_id`."""
+        super().__init__(coordinator)
+        self._person_entity_id = person_entity_id
+        config = coordinator.persons[person_entity_id]
+        self._attr_unique_id = f"{DOMAIN}_budget_{person_entity_id}_exceeded"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"budget_{person_entity_id}")},
+            name=config.name,
+            manufacturer="Wi-Fi Budget",
+            model="Person Budget",
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True once the person's daily budget has been used up."""
+        config = self.coordinator.persons.get(self._person_entity_id)
+        state = self.coordinator.states.get(self._person_entity_id)
+        if config is None or state is None:
+            return None
+        return is_exceeded(config, state)
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return (
+            self.coordinator.last_update_success
+            and self._person_entity_id in self.coordinator.states
+        )
 
 
 class OmadaWlanOptimizationBinarySensor(

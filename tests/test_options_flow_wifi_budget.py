@@ -1,0 +1,121 @@
+"""Tests for the Wi-Fi budget options-flow step."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+from unittest.mock import patch
+
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.omada_open_api.const import (
+    CONF_BUDGET_PERSONS,
+    CONF_BUDGET_RESET_TIME,
+    CONF_ENABLE_WIFI_BUDGET,
+    DOMAIN,
+)
+
+from .test_options_flow import _create_config_entry
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+CLIENT_MAC = "AA:BB:CC:DD:EE:01"
+
+
+def _register_eligible_person(hass: HomeAssistant) -> None:
+    """Link `person.kid` to one of this integration's client trackers."""
+    registry = er.async_get(hass)
+    tracker_entry = registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        f"{DOMAIN}_{CLIENT_MAC}",
+        suggested_object_id="kid_phone",
+    )
+    hass.states.async_set(
+        "person.kid",
+        "home",
+        {"friendly_name": "Kid", "device_trackers": [tracker_entry.entity_id]},
+    )
+
+
+async def test_wifi_budget_aborts_without_eligible_persons(
+    hass: HomeAssistant,
+) -> None:
+    """With no person linked to a tracked client, the step aborts."""
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "wifi_budget"}
+    )
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "no_budget_persons"
+
+
+async def test_wifi_budget_saves_selected_person_with_default_minutes(
+    hass: HomeAssistant,
+) -> None:
+    """Selecting an eligible person saves it with the 60-minute default."""
+    _register_eligible_person(hass)
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "wifi_budget"}
+    )
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "wifi_budget"
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_ENABLE_WIFI_BUDGET: True,
+                CONF_BUDGET_PERSONS: ["person.kid"],
+                CONF_BUDGET_RESET_TIME: "00:00",
+            },
+        )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_ENABLE_WIFI_BUDGET] is True
+    assert entry.options[CONF_BUDGET_PERSONS]["person.kid"] == {
+        "name": "Kid",
+        "daily_minutes": 60,
+    }
+
+
+async def test_wifi_budget_rejects_invalid_reset_time(hass: HomeAssistant) -> None:
+    """A malformed reset time re-shows the form with an error, unsaved."""
+    _register_eligible_person(hass)
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi_budget"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_ENABLE_WIFI_BUDGET: True,
+                CONF_BUDGET_PERSONS: ["person.kid"],
+                CONF_BUDGET_RESET_TIME: "25:99",
+            },
+        )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_reset_time"
+    assert CONF_BUDGET_PERSONS not in entry.options

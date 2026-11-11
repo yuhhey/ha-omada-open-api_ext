@@ -21,10 +21,12 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 
 from . import services
 from .api import OmadaApiAuthError, OmadaApiClient, OmadaApiError
 from .auth import WebSessionAuth
+from .budget import PersonBudgetConfig
 from .clients import normalize_client_mac
 from .const import (
     AUTH_MODE_WEB_SESSION,
@@ -32,6 +34,8 @@ from .const import (
     CONF_API_URL,
     CONF_APP_SCAN_INTERVAL,
     CONF_AUTH_MODE,
+    CONF_BUDGET_PERSONS,
+    CONF_BUDGET_RESET_TIME,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -41,6 +45,7 @@ from .const import (
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     CONF_ENABLE_WAN_SPEED_TEST,
+    CONF_ENABLE_WIFI_BUDGET,
     CONF_OMADA_ID,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -52,6 +57,7 @@ from .const import (
     CONF_TOKEN_EXPIRES_AT,
     CONF_USERNAME,
     DEFAULT_APP_SCAN_INTERVAL,
+    DEFAULT_BUDGET_RESET_TIME,
     DEFAULT_CLIENT_SCAN_INTERVAL,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_DISCONNECT_TIMEOUT,
@@ -63,6 +69,7 @@ from .const import (
 )
 from .coordinator import (
     OmadaAppTrafficCoordinator,
+    OmadaBudgetCoordinator,
     OmadaClientCoordinator,
     OmadaDeviceStatsCoordinator,
     OmadaSiteCoordinator,
@@ -607,6 +614,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
                 len(selected_client_macs),
             )
 
+    # Create the Wi-Fi budget coordinator (per-person daily time budgets),
+    # built on this integration's own client device trackers — see budget.py.
+    budget_coordinator: OmadaBudgetCoordinator | None = None
+    budget_persons_cfg: dict[str, dict[str, Any]] = entry.options.get(
+        CONF_BUDGET_PERSONS, {}
+    )
+    if (
+        entry.options.get(CONF_ENABLE_WIFI_BUDGET, False)
+        and budget_persons_cfg
+        and client_coordinators
+    ):
+        persons = [
+            PersonBudgetConfig(
+                person_entity_id=person_id,
+                name=data.get("name", person_id),
+                daily_minutes=data.get("daily_minutes", 0),
+            )
+            for person_id, data in budget_persons_cfg.items()
+        ]
+        reset_hour, reset_minute = (
+            int(part)
+            for part in entry.options.get(
+                CONF_BUDGET_RESET_TIME, DEFAULT_BUDGET_RESET_TIME
+            ).split(":")
+        )
+        budget_store: Store[dict[str, Any]] = Store(
+            hass, 1, f"{DOMAIN}_budget_{entry.entry_id}"
+        )
+        budget_coordinator = OmadaBudgetCoordinator(
+            hass=hass,
+            client_coordinators=client_coordinators,
+            persons=persons,
+            reset_time=dt.time(reset_hour, reset_minute),
+            store=budget_store,
+        )
+        await budget_coordinator.async_load()
+        await budget_coordinator.async_config_entry_first_refresh()
+        _LOGGER.info(
+            "Initialized Wi-Fi budget coordinator for %d person(s)", len(persons)
+        )
+
     # Create app traffic coordinators for selected applications
     app_traffic_coordinators: list[OmadaAppTrafficCoordinator] = []
     selected_app_ids: list[str] = entry.options.get(CONF_SELECTED_APPLICATIONS, [])
@@ -782,6 +830,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
         prev_options=dict(entry.options),
         threat_heatmap_coordinators=threat_heatmap_coordinators,
         wan_speed_test_coordinators=wan_speed_test_coordinators,
+        budget_coordinator=budget_coordinator,
     )
 
     # Set up platforms

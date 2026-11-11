@@ -267,6 +267,9 @@
             },
             "vpn_client_connected_since": {
                 "default": "mdi:clock-start"
+            },
+            "wifi_budget_remaining": {
+                "default": "mdi:clock-alert-outline"
             }
         },
         "binary_sensor": {
@@ -296,6 +299,9 @@
                 "state": {
                     "off": "mdi:hub-outline"
                 }
+            },
+            "wifi_budget_exceeded": {
+                "default": "mdi:clock-alert-outline"
             }
         },
         "switch": {
@@ -349,6 +355,9 @@
                 "state": {
                     "off": "mdi:wifi-off"
                 }
+            },
+            "wifi_budget_enforce": {
+                "default": "mdi:clock-alert-outline"
             }
         },
         "button": {

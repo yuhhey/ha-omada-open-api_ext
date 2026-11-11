@@ -12,8 +12,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import OmadaApiClient, OmadaApiError
+from .budget import (
+    PersonBudgetConfig,
+    PersonBudgetState,
+    is_exceeded,
+    resolve_person_macs,
+    update_budget,
+)
 from .clients import process_client
 from .const import (
+    BUDGET_SCAN_INTERVAL,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_FIRMWARE_CHECK_INTERVAL,
     DEFAULT_RADIO_UTIL_INTERVAL,
@@ -30,6 +38,7 @@ from .threat_heatmap import aggregate_threat_points, compute_window
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1537,3 +1546,184 @@ class OmadaThreatHeatmapCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "points": points,
             "available": True,
         }
+
+
+class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
+    """Coordinator enforcing per-person daily Wi-Fi time budgets.
+
+    Accumulates "active" seconds per `person` entity (resolved from this
+    integration's own client device trackers, see `budget.py`) and blocks a
+    person's tracked clients once their configured daily budget is used up.
+    State is persisted via `store` so accumulated usage survives restarts.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        client_coordinators: list[OmadaClientCoordinator],
+        persons: list[PersonBudgetConfig],
+        reset_time: dt.time,
+        store: Store[dict[str, Any]],
+        scan_interval: int = BUDGET_SCAN_INTERVAL,
+    ) -> None:
+        """Initialize the budget coordinator.
+
+        Args:
+            hass: Home Assistant instance
+            client_coordinators: Client coordinators to read activity from
+                and to enforce blocks/unblocks through.
+            persons: Configured per-person daily budgets.
+            reset_time: Local time at which each person's budget resets.
+            store: Storage used to persist accumulated usage and the
+                enforce toggle across restarts.
+            scan_interval: Update interval in seconds.
+
+        """
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN}_wifi_budget",
+            update_interval=timedelta(seconds=scan_interval),
+        )
+        self.client_coordinators = client_coordinators
+        self.persons: dict[str, PersonBudgetConfig] = {
+            person.person_entity_id: person for person in persons
+        }
+        self.reset_time = reset_time
+        self._store = store
+        self.enforce = False
+        self.states: dict[str, PersonBudgetState] = {
+            person_id: PersonBudgetState() for person_id in self.persons
+        }
+        self._last_tick: dt.datetime | None = None
+
+    async def async_load(self) -> None:
+        """Restore persisted per-person state and the enforce toggle."""
+        stored = await self._store.async_load() or {}
+        self.enforce = bool(stored.get("enforce", False))
+        for person_id, data in stored.get("persons", {}).items():
+            if person_id not in self.persons:
+                continue  # Person no longer configured; drop stale state.
+            self.states[person_id] = PersonBudgetState(
+                accumulated_seconds=data.get("accumulated_seconds", 0.0),
+                last_reset=data.get("last_reset"),
+                blocked_by_budget=data.get("blocked_by_budget", False),
+            )
+
+    async def async_set_enforce(self, enforce: bool) -> None:
+        """Persist the global observe/enforce toggle and refresh."""
+        self.enforce = enforce
+        await self._async_persist()
+        await self.async_request_refresh()
+
+    def _resolve_person_macs(self, person_entity_id: str) -> set[str]:
+        """Return this integration's client MACs linked to a person."""
+        return resolve_person_macs(self.hass, person_entity_id)
+
+    def _active_macs(self) -> set[str]:
+        """Return every MAC currently reported active by any client coordinator."""
+        active: set[str] = set()
+        for coord in self.client_coordinators:
+            for mac, client in coord.data.items():
+                if client.get("active"):
+                    active.add(mac)
+        return active
+
+    def _find_coordinator_for_mac(self, mac: str) -> OmadaClientCoordinator | None:
+        """Return the client coordinator tracking `mac`, if any."""
+        for coord in self.client_coordinators:
+            if mac in coord.data:
+                return coord
+        return None
+
+    async def _async_update_data(self) -> dict[str, dict[str, Any]]:
+        """Advance every person's budget by one tick and enforce as needed."""
+        now = dt_util.now()
+        elapsed = (now - self._last_tick).total_seconds() if self._last_tick else 0.0
+        self._last_tick = now
+
+        active_macs = self._active_macs()
+        result: dict[str, dict[str, Any]] = {}
+
+        for person_id, config in self.persons.items():
+            state = self.states.get(person_id, PersonBudgetState())
+            macs = self._resolve_person_macs(person_id)
+            active = any(mac in active_macs for mac in macs)
+            state = update_budget(
+                config,
+                state,
+                active=active,
+                elapsed_seconds=elapsed,
+                now=now,
+                reset_time=self.reset_time,
+            )
+            exceeded = is_exceeded(config, state)
+            await self._async_enforce(config, state, macs, exceeded=exceeded)
+            self.states[person_id] = state
+            result[person_id] = {
+                "accumulated_seconds": state.accumulated_seconds,
+                "exceeded": exceeded,
+            }
+
+        await self._async_persist()
+        return result
+
+    async def _async_enforce(
+        self,
+        config: PersonBudgetConfig,
+        state: PersonBudgetState,
+        macs: set[str],
+        *,
+        exceeded: bool,
+    ) -> None:
+        """Block a person's clients once exceeded, unblock once no longer so."""
+        if exceeded and self.enforce:
+            for mac in macs:
+                coord = self._find_coordinator_for_mac(mac)
+                if coord is None:
+                    continue
+                if coord.data.get(mac, {}).get("blocked"):
+                    continue
+                try:
+                    await coord.api_client.block_client(coord.site_id, mac)
+                except OmadaApiError:
+                    _LOGGER.warning(
+                        "Failed to block %s for exhausted budget of %s",
+                        mac,
+                        config.name,
+                    )
+                    continue
+                state.blocked_by_budget = True
+        elif state.blocked_by_budget and not exceeded:
+            for mac in macs:
+                coord = self._find_coordinator_for_mac(mac)
+                if coord is None:
+                    continue
+                if not coord.data.get(mac, {}).get("blocked"):
+                    continue
+                try:
+                    await coord.api_client.unblock_client(coord.site_id, mac)
+                except OmadaApiError:
+                    _LOGGER.warning(
+                        "Failed to unblock %s after budget reset for %s",
+                        mac,
+                        config.name,
+                    )
+                    continue
+            state.blocked_by_budget = False
+
+    async def _async_persist(self) -> None:
+        """Save accumulated usage and the enforce toggle to storage."""
+        await self._store.async_save(
+            {
+                "enforce": self.enforce,
+                "persons": {
+                    person_id: {
+                        "accumulated_seconds": state.accumulated_seconds,
+                        "last_reset": state.last_reset,
+                        "blocked_by_budget": state.blocked_by_budget,
+                    }
+                    for person_id, state in self.states.items()
+                },
+            }
+        )

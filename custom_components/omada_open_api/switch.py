@@ -14,8 +14,12 @@ from homeassistant.helpers.entity import (  # type: ignore[attr-defined]
 )
 
 from .api import OmadaApiError
-from .const import DOMAIN, ICON_WIFI, ICON_WIFI_OFF
-from .coordinator import OmadaClientCoordinator, OmadaSiteCoordinator
+from .const import DOMAIN, ICON_BUDGET, ICON_WIFI, ICON_WIFI_OFF
+from .coordinator import (
+    OmadaBudgetCoordinator,
+    OmadaClientCoordinator,
+    OmadaSiteCoordinator,
+)
 from .entity import OmadaEntity
 
 if TYPE_CHECKING:
@@ -199,6 +203,10 @@ async def async_setup_entry(  # pylint: disable=too-many-branches,too-many-state
 
         _async_check_new_clients()
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
+
+    # --- Wi-Fi budget enforcement toggle (observe-only until turned on) ---
+    if has_write_access and rd.budget_coordinator is not None:
+        async_add_entities([OmadaBudgetEnforcementSwitch(rd.budget_coordinator)])
 
 
 class OmadaPoeSwitch(
@@ -412,6 +420,45 @@ class OmadaClientBlockSwitch(
                 f"Failed to block client {self._client_mac}"
             ) from err
         await self.coordinator.async_request_refresh()
+
+
+class OmadaBudgetEnforcementSwitch(
+    OmadaEntity[OmadaBudgetCoordinator],
+    SwitchEntity,
+):
+    """Global toggle between observing Wi-Fi budgets and actually enforcing them.
+
+    Defaults to off (observe-only) so budgets can be dialed in — watching the
+    remaining-minutes sensors — before anyone's network access is blocked.
+    """
+
+    _attr_device_class = SwitchDeviceClass.SWITCH
+    _attr_icon = ICON_BUDGET
+    _attr_translation_key = "wifi_budget_enforce"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: OmadaBudgetCoordinator) -> None:
+        """Initialize the enforcement toggle."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_wifi_budget_enforce"
+
+    @property
+    def is_on(self) -> bool:
+        """Return True when exceeded budgets are actually enforced."""
+        return self.coordinator.enforce
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return self.coordinator.last_update_success
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start blocking clients whose budget is exceeded."""
+        await self.coordinator.async_set_enforce(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Stop enforcing — only track and report budgets from now on."""
+        await self.coordinator.async_set_enforce(False)
 
 
 class OmadaLedSwitch(

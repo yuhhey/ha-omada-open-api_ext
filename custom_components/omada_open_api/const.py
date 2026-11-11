@@ -33,6 +33,15 @@ CONF_ENABLE_THREAT_HEATMAP_SENSORS = "enable_threat_heatmap_sensors"
 CONF_ENABLE_VPN_SENSORS = "enable_vpn_sensors"
 CONF_ENABLE_WAN_SPEED_TEST = "enable_wan_speed_test"
 
+# Wi-Fi budget: per-person daily time budgets built on HA's person/device_tracker
+# links, enforced by blocking the person's tracked clients once exhausted.
+CONF_ENABLE_WIFI_BUDGET = "enable_wifi_budget"
+CONF_BUDGET_PERSONS = "budget_persons"  # {person_entity_id: daily_minutes}
+CONF_BUDGET_RESET_TIME = "budget_reset_time"  # "HH:MM", local time
+DEFAULT_BUDGET_RESET_TIME = "00:00"
+BUDGET_SCAN_INTERVAL = 60  # seconds
+ICON_BUDGET = "mdi:clock-alert-outline"
+
 # Controller types
 CONTROLLER_TYPE_CLOUD = "cloud"
 CONTROLLER_TYPE_LOCAL = "local"

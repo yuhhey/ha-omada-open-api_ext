@@ -24,6 +24,7 @@ from homeassistant.helpers.selector import (
 )
 import voluptuous as vol
 
+from .budget import resolve_person_macs
 from .const import (
     AUTH_MODE_OPENAPI,
     AUTH_MODE_WEB_SESSION,
@@ -31,6 +32,8 @@ from .const import (
     CONF_API_URL,
     CONF_APP_SCAN_INTERVAL,
     CONF_AUTH_MODE,
+    CONF_BUDGET_PERSONS,
+    CONF_BUDGET_RESET_TIME,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -48,6 +51,7 @@ from .const import (
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     CONF_ENABLE_WAN_SPEED_TEST,
+    CONF_ENABLE_WIFI_BUDGET,
     CONF_OMADA_ID,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -62,6 +66,7 @@ from .const import (
     CONTROLLER_TYPE_FUSION,
     CONTROLLER_TYPE_LOCAL,
     DEFAULT_APP_SCAN_INTERVAL,
+    DEFAULT_BUDGET_RESET_TIME,
     DEFAULT_CLIENT_SCAN_INTERVAL,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_DISCONNECT_TIMEOUT,
@@ -74,6 +79,8 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
     from .auth import OmadaAuthStrategy
 
 _LOGGER = logging.getLogger(__name__)
@@ -165,6 +172,21 @@ def filter_clients_by_ssids(
         return clients
     filter_set = set(ssid_filter)
     return [c for c in clients if not c.get("wireless") or c.get("ssid") in filter_set]
+
+
+def _eligible_budget_persons(hass: HomeAssistant) -> dict[str, str]:
+    """Return person entities with a matching client tracker, by friendly name.
+
+    A person with no matching tracker has nothing for this integration to
+    budget and is left out of the options-flow selection list.
+    """
+    eligible: dict[str, str] = {}
+    for state in hass.states.async_all("person"):
+        if resolve_person_macs(hass, state.entity_id):
+            eligible[state.entity_id] = state.attributes.get(
+                "friendly_name", state.entity_id
+            )
+    return eligible
 
 
 class OmadaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -1475,6 +1497,10 @@ class OmadaOptionsFlowHandler(OptionsFlow):
         # belonging to currently-hidden SSIDs. None until first initialized
         # from the persisted entry options.
         self._working_client_macs: list[str] | None = None
+        # Working set of {person_entity_id: daily_minutes}, tracked across a
+        # person-selection change in the Wi-Fi budget step the same way
+        # _working_client_macs is. None until first initialized from options.
+        self._working_budget_persons: dict[str, int] | None = None
         # Fusion (web_session) support: these entries store no access_token,
         # so a fresh login is required each time the options flow needs to
         # call the clients/applications endpoints.
@@ -1600,6 +1626,7 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                 "client_entity_settings",
                 "site_entity_settings",
                 "gateway_entity_settings",
+                "wifi_budget",
             ],
         )
 
@@ -1669,6 +1696,110 @@ class OmadaOptionsFlowHandler(OptionsFlow):
         return self.async_show_form(
             step_id="tracker_settings",
             data_schema=data_schema,
+        )
+
+    async def async_step_wifi_budget(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle Wi-Fi budget settings: persons, daily minutes, reset time.
+
+        Saves on every valid submission. A newly-selected person with no
+        visible minutes field yet (it only appears once they're selected)
+        defaults to 60 daily minutes; revisiting this step afterward shows
+        that value pre-filled and editable, the same way `_working_client_macs`
+        tracks a selection across re-renders in `async_step_client_selection`.
+        """
+        opts = self.config_entry.options
+        eligible = _eligible_budget_persons(self.hass)
+
+        if self._working_budget_persons is None:
+            stored = opts.get(CONF_BUDGET_PERSONS, {})
+            self._working_budget_persons = {
+                person_id: data.get("daily_minutes", 60)
+                for person_id, data in stored.items()
+                if person_id in eligible
+            }
+
+        if not eligible:
+            return self.async_abort(reason="no_budget_persons")
+
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            selected: list[str] = user_input.get(CONF_BUDGET_PERSONS, [])
+            for person_id in selected:
+                minutes = user_input.get(f"minutes_{person_id}")
+                if minutes is not None:
+                    self._working_budget_persons[person_id] = int(minutes)
+                else:
+                    self._working_budget_persons.setdefault(person_id, 60)
+            # Drop persons that were deselected this round.
+            self._working_budget_persons = {
+                person_id: minutes
+                for person_id, minutes in self._working_budget_persons.items()
+                if person_id in selected
+            }
+
+            reset_time = user_input.get(
+                CONF_BUDGET_RESET_TIME, DEFAULT_BUDGET_RESET_TIME
+            )
+            try:
+                dt.datetime.strptime(reset_time, "%H:%M")
+            except ValueError:
+                errors["base"] = "invalid_reset_time"
+            else:
+                return self.async_create_entry(
+                    title="",
+                    data={
+                        **opts,
+                        CONF_ENABLE_WIFI_BUDGET: user_input.get(
+                            CONF_ENABLE_WIFI_BUDGET, False
+                        ),
+                        CONF_BUDGET_RESET_TIME: reset_time,
+                        CONF_BUDGET_PERSONS: {
+                            person_id: {
+                                "name": eligible[person_id],
+                                "daily_minutes": minutes,
+                            }
+                            for person_id, minutes in self._working_budget_persons.items()
+                        },
+                    },
+                )
+
+        schema_fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_ENABLE_WIFI_BUDGET,
+                default=opts.get(CONF_ENABLE_WIFI_BUDGET, False),
+            ): bool,
+            vol.Optional(
+                CONF_BUDGET_PERSONS,
+                default=list(self._working_budget_persons),
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=person_id, label=name)
+                        for person_id, name in eligible.items()
+                    ],
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            ),
+        }
+        for person_id, minutes in self._working_budget_persons.items():
+            schema_fields[vol.Optional(f"minutes_{person_id}", default=minutes)] = (
+                vol.All(vol.Coerce(int), vol.Range(min=0, max=1440))
+            )
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_RESET_TIME,
+                default=opts.get(CONF_BUDGET_RESET_TIME, DEFAULT_BUDGET_RESET_TIME),
+            )
+        ] = str
+
+        return self.async_show_form(
+            step_id="wifi_budget",
+            data_schema=vol.Schema(schema_fields),
+            errors=errors,
         )
 
     async def async_step_device_entity_settings(
