@@ -75,6 +75,7 @@ Not every feature works on every setup — some need specific hardware:
 | Site-wide SSID/LED controls and WLAN optimization | Switch, Button, Binary Sensor | Any site (controls need write access) |
 | Threat heatmap (rolling hourly/daily/weekly/monthly) | Sensor | Controller with the Omada Threat Management API — not on the free cloud tier (see below); can be disabled in Options |
 | Client sensors, presence, block/unblock, reconnect | Sensor, Binary Sensor, Device Tracker, Switch, Button | Selected client (RSSI/SNR/power-save are wireless-only; block/unblock and reconnect need write access) |
+| Per-person daily Wi-Fi time budget, with automatic blocking once exhausted | Sensor, Binary Sensor, Switch | A Home Assistant `person` linked to at least one tracked client's device tracker; blocking needs write access |
 
 > **World heatmap card:** Threat heatmap sensors feed the companion [`ha-world-heatmap-card`](https://github.com/bullitt186/ha-world-heatmap-card), a generic Lovelace card for any sensor exposing this attribute shape. This integration is backend-only — install the card separately to visualize the data.
 
@@ -290,6 +291,16 @@ reset daily at midnight.
 
 One set of four per selected site. State is the raw threat count for a rolling window (relative to "now", never calendar-aligned). Attributes carry `source`, `site_id`, `site_name`, `window`, `window_start`/`window_end`, `total_rows`, `fetched_rows`, `skipped_rows`, `max`, and a `points` array (`lat`, `lon`, `country`, `value`, sample IPs, top signatures/activities, severities) — the shape [`ha-world-heatmap-card`](https://github.com/bullitt186/ha-world-heatmap-card) consumes. Disable under **Options → Site Entity Settings**; unsupported controllers just leave the sensors `unavailable`.
 
+### Per Person — Wi-Fi Budget
+
+| Entity | Example | Description |
+|---|---|---|
+| Sensor | `sensor.kid_wifi_budget_remaining` | Minutes left in today's budget |
+| Binary Sensor | `binary_sensor.kid_wifi_budget_exceeded` | On once today's budget is used up |
+| Switch | `switch.wifi_budget_enforcement` | One per config entry: actually block clients once exceeded, instead of only observing |
+
+Set up under **Options → Wi-Fi Budget**; see [Options](#options) below. A person accrues budget minutes while any one of their linked clients is active (per the Omada controller's own `active` flag), not merely connected-but-idle.
+
 ---
 
 ## Automation Examples
@@ -482,6 +493,24 @@ from being created.
 |---|---|---|
 | **VPN monitoring sensors** | Enabled | Creates one primary connection binary sensor for every site-to-site, VPN server, and VPN client tunnel. Tunnel peer/client telemetry is available as diagnostic entities. A VPN client exposes its own traffic, remote IP, and connection-time diagnostics rather than misleading peer counts. |
 | **WAN speed test** | Enabled | Creates a **Run speed test** button, a **Speed test running** binary sensor, and diagnostic download, upload, latency, and last-test-result sensors for each WAN port supported by the gateway. Run the button from the device page or dashboard; the running entity is on while Omada reports the test in progress. |
+
+### Wi-Fi Budget
+
+| Parameter | Default | Description |
+|---|---|---|
+| **Enable Wi-Fi budget tracking** | Disabled | Turns the feature on for this config entry. |
+| **Persons to budget** | — | Only `person` entities with at least one device tracker from this integration are offered — a person with no such tracker isn't a client this integration can budget or block. |
+| **Daily minutes** (per selected person) | 60 | 0 means tracked but unlimited. Appears once that person is selected and saved; re-open this step to adjust it. |
+| **Daily reset time** | `00:00` | Local time at which every person's accumulated usage returns to zero. |
+
+A person accrues budget minutes while any one of their linked clients is
+active, using the Omada controller's own `active` flag rather than merely
+"connected" — an idle-but-associated device doesn't burn the budget. Once a
+person's daily minutes run out, nothing is blocked until the **Wi-Fi budget
+enforcement** switch (one per config entry, created alongside the first
+budgeted person) is turned on — the remaining-minutes and exceeded entities
+work immediately, so budgets can be watched and tuned before anyone's actually
+blocked.
 
 Saving an option reloads the integration. Disabled VPN and WAN speed-test
 features neither create entities nor poll their optional API endpoints.
