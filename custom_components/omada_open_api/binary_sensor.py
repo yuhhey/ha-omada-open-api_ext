@@ -553,11 +553,10 @@ class OmadaPersonBudgetExceededSensor(
     @property
     def is_on(self) -> bool | None:
         """Return True once the person's daily budget has been used up."""
-        config = self.coordinator.persons.get(self._person_entity_id)
         state = self.coordinator.states.get(self._person_entity_id)
-        if config is None or state is None:
+        if state is None:
             return None
-        return is_exceeded(config, state)
+        return is_exceeded(state)
 
     @property
     def available(self) -> bool:

@@ -2135,11 +2135,10 @@ class OmadaPersonBudgetRemainingSensor(
     @property
     def native_value(self) -> float | None:
         """Return the minutes left in the person's budget today."""
-        config = self.coordinator.persons.get(self._person_entity_id)
         state = self.coordinator.states.get(self._person_entity_id)
-        if config is None or state is None:
+        if state is None:
             return None
-        return round(remaining_seconds(config, state) / 60, 1)
+        return round(remaining_seconds(state) / 60, 1)
 
     @property
     def available(self) -> bool:

@@ -1,15 +1,23 @@
 """Per-person Wi-Fi time budget logic.
 
 Resolves which of this integration's client device trackers belong to each
-Home Assistant `person` entity, and accumulates daily "active" seconds per
-person against a configured budget — without a second, redundant MAC-to-person
-mapping in this integration's own config.
+Home Assistant `person` entity, accumulates daily "active" seconds per
+person against a budget, and decides what to enforce (throttle or a full
+block) once it runs out — without a second, redundant MAC-to-person mapping
+in this integration's own config.
+
+Mirrors the `wifi_budget` standalone app's semantics so it can fully replace
+it: an exhausted budget throttles (gentle — messages/notifications still get
+through), a separate `hard_block` switch fully blocks regardless of budget
+(e.g. bedtime), and `block_override` counts usage without enforcing it.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 import datetime as dt
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from homeassistant.helpers import entity_registry as er
@@ -58,24 +66,40 @@ def resolve_person_macs(hass: HomeAssistant, person_entity_id: str) -> set[str]:
 
 @dataclass
 class PersonBudgetConfig:
-    """A configured daily Wi-Fi time budget for one person.
+    """A configured person, as set up via the options flow.
 
-    `daily_minutes` of 0 means unlimited: the person is tracked but never
-    enforced against.
+    `default_daily_minutes` only seeds a person's live `daily_minutes` the
+    first time their state is created; after that, the live value in
+    `PersonBudgetState` (editable via its `number` entity) is authoritative,
+    matching the standalone app's "latest change wins" rule.
     """
 
     person_entity_id: str
     name: str
-    daily_minutes: int
+    default_daily_minutes: int
 
 
 @dataclass
 class PersonBudgetState:
-    """Persisted accumulation state for one person's budget."""
+    """Persisted, live state for one person's budget.
 
+    `daily_minutes` of 0 means unlimited: the person is tracked and their
+    usage still counted, but never enforced against.
+    """
+
+    daily_minutes: int
     accumulated_seconds: float = 0.0
     last_reset: str | None = None  # ISO date of the current budget period
-    blocked_by_budget: bool = False
+    hard_block: bool = False  # manual: always block, regardless of budget
+    block_override: bool = False  # manual: count usage, never enforce
+
+
+class EnforcementAction(StrEnum):
+    """What a tick should make true for one person's clients."""
+
+    NONE = "none"
+    THROTTLE = "throttle"
+    BLOCK = "block"
 
 
 def _current_reset_period(now: dt.datetime, reset_time: dt.time) -> str:
@@ -87,7 +111,6 @@ def _current_reset_period(now: dt.datetime, reset_time: dt.time) -> str:
 
 
 def update_budget(
-    config: PersonBudgetConfig,
     state: PersonBudgetState,
     *,
     active: bool,
@@ -98,34 +121,82 @@ def update_budget(
     """Advance one person's budget state by one coordinator tick.
 
     Starts a fresh period (accumulated_seconds back to 0) when `now` has
-    crossed the configured daily reset time since the last tick, then adds
-    `elapsed_seconds` only when the person was `active` during that span.
+    crossed the configured daily reset time since the last tick — `
+    daily_minutes`, `hard_block`, and `block_override` all carry over
+    unchanged — then adds `elapsed_seconds` only when the person was
+    `active` during that span.
     """
     period = _current_reset_period(now, reset_time)
     if state.last_reset != period:
-        # Carry `blocked_by_budget` across the boundary so the coordinator's
-        # enforcement step still knows to unblock a person's clients once
-        # their fresh period is no longer exceeded.
-        state = PersonBudgetState(
-            last_reset=period, blocked_by_budget=state.blocked_by_budget
-        )
+        state = dataclasses.replace(state, accumulated_seconds=0.0, last_reset=period)
     if active and elapsed_seconds > 0:
-        state.accumulated_seconds += elapsed_seconds
+        state = dataclasses.replace(
+            state, accumulated_seconds=state.accumulated_seconds + elapsed_seconds
+        )
     return state
 
 
-def remaining_seconds(config: PersonBudgetConfig, state: PersonBudgetState) -> float:
+def add_minutes(state: PersonBudgetState, minutes: float) -> PersonBudgetState:
+    """Give back `minutes` of budget by reducing today's accumulated usage."""
+    new_accumulated = max(state.accumulated_seconds - minutes * 60, 0.0)
+    return dataclasses.replace(state, accumulated_seconds=new_accumulated)
+
+
+def refill(state: PersonBudgetState) -> PersonBudgetState:
+    """Reset today's accumulated usage to zero, as a fresh period would."""
+    return dataclasses.replace(state, accumulated_seconds=0.0)
+
+
+def remaining_seconds(state: PersonBudgetState) -> float:
     """Return the seconds left in today's budget (0 when unlimited or used up)."""
-    if config.daily_minutes <= 0:
+    if state.daily_minutes <= 0:
         return 0.0
-    return max(config.daily_minutes * 60 - state.accumulated_seconds, 0.0)
+    return max(state.daily_minutes * 60 - state.accumulated_seconds, 0.0)
 
 
-def is_exceeded(config: PersonBudgetConfig, state: PersonBudgetState) -> bool:
+def is_exceeded(state: PersonBudgetState) -> bool:
     """Return whether the person's daily budget has been used up.
 
     A `daily_minutes` of 0 (unlimited) is never exceeded.
     """
-    if config.daily_minutes <= 0:
+    if state.daily_minutes <= 0:
         return False
-    return state.accumulated_seconds >= config.daily_minutes * 60
+    return state.accumulated_seconds >= state.daily_minutes * 60
+
+
+def compute_action(
+    state: PersonBudgetState, *, exceeded: bool, global_enforce: bool
+) -> EnforcementAction:
+    """Return what should be true for a person's clients right now.
+
+    `hard_block` always wins when enforcement is on at all — it is a manual
+    override (e.g. bedtime) independent of the budget. Otherwise an exceeded
+    budget throttles unless `block_override` is set, which counts usage
+    without enforcing it. The global enforce switch is a hard "do nothing"
+    gate: off means observe-only, full stop, regardless of every other flag.
+    """
+    if not global_enforce:
+        return EnforcementAction.NONE
+    if state.hard_block:
+        return EnforcementAction.BLOCK
+    if exceeded and not state.block_override:
+        return EnforcementAction.THROTTLE
+    return EnforcementAction.NONE
+
+
+def compute_kb_per_minute(
+    prev_bytes: float, prev_ts: dt.datetime, total_bytes: float, now: dt.datetime
+) -> float:
+    """Return the KB/minute rate between two cumulative byte-counter samples.
+
+    Mirrors the device traffic-rate pattern elsewhere in this integration: a
+    negative delta (counter rollback, e.g. the client reconnected) reads as
+    0 rather than a bogus negative rate.
+    """
+    elapsed = (now - prev_ts).total_seconds()
+    if elapsed <= 0:
+        return 0.0
+    delta = total_bytes - prev_bytes
+    if delta < 0:
+        return 0.0
+    return (delta / 1024) / (elapsed / 60)

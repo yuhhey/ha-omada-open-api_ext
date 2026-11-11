@@ -60,7 +60,7 @@ async def test_setup_entry_creates_budget_coordinator_for_linked_person(
     budget_coordinator = entry.runtime_data.budget_coordinator
     assert budget_coordinator is not None
     assert "person.kid" in budget_coordinator.persons
-    assert budget_coordinator.persons["person.kid"].daily_minutes == 60
+    assert budget_coordinator.states["person.kid"].daily_minutes == 60
 
 
 async def test_setup_entry_without_enable_toggle_skips_budget_coordinator(

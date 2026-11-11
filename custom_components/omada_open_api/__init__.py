@@ -34,8 +34,11 @@ from .const import (
     CONF_API_URL,
     CONF_APP_SCAN_INTERVAL,
     CONF_AUTH_MODE,
+    CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
     CONF_BUDGET_PERSONS,
     CONF_BUDGET_RESET_TIME,
+    CONF_BUDGET_THROTTLE_DOWN_KBPS,
+    CONF_BUDGET_THROTTLE_UP_KBPS,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -57,7 +60,10 @@ from .const import (
     CONF_TOKEN_EXPIRES_AT,
     CONF_USERNAME,
     DEFAULT_APP_SCAN_INTERVAL,
+    DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
     DEFAULT_BUDGET_RESET_TIME,
+    DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+    DEFAULT_BUDGET_THROTTLE_UP_KBPS,
     DEFAULT_CLIENT_SCAN_INTERVAL,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_DISCONNECT_TIMEOUT,
@@ -629,7 +635,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
             PersonBudgetConfig(
                 person_entity_id=person_id,
                 name=data.get("name", person_id),
-                daily_minutes=data.get("daily_minutes", 0),
+                default_daily_minutes=data.get("daily_minutes", 0),
             )
             for person_id, data in budget_persons_cfg.items()
         ]
@@ -648,6 +654,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
             persons=persons,
             reset_time=dt.time(reset_hour, reset_minute),
             store=budget_store,
+            throttle_down_kbps=entry.options.get(
+                CONF_BUDGET_THROTTLE_DOWN_KBPS, DEFAULT_BUDGET_THROTTLE_DOWN_KBPS
+            ),
+            throttle_up_kbps=entry.options.get(
+                CONF_BUDGET_THROTTLE_UP_KBPS, DEFAULT_BUDGET_THROTTLE_UP_KBPS
+            ),
+            active_kb_per_minute=entry.options.get(
+                CONF_BUDGET_ACTIVE_KB_PER_MINUTE, DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE
+            ),
         )
         await budget_coordinator.async_load()
         await budget_coordinator.async_config_entry_first_refresh()
@@ -1188,6 +1203,12 @@ def _prune_stale_infra_devices(hass: HomeAssistant, entry: OmadaConfigEntry) -> 
 
             # Site devices are managed by site selection, not this pass.
             if device_id.startswith("SITE_"):
+                break
+
+            # Wi-Fi budget person devices are managed by the budget options
+            # step (persons being added/removed there), not this pass — a
+            # person has no "MAC" to ever appear in active_macs.
+            if device_id.startswith("BUDGET_"):
                 break
 
             # Selected clients are managed by _cleanup_devices, not this

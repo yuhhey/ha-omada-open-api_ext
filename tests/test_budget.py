@@ -8,9 +8,13 @@ from typing import TYPE_CHECKING
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.omada_open_api.budget import (
-    PersonBudgetConfig,
+    EnforcementAction,
     PersonBudgetState,
+    add_minutes,
+    compute_action,
+    compute_kb_per_minute,
     is_exceeded,
+    refill,
     remaining_seconds,
     resolve_person_macs,
     update_budget,
@@ -91,92 +95,155 @@ def test_resolve_person_macs_no_person_state(hass: HomeAssistant) -> None:
 
 def test_update_budget_accumulates_only_while_active() -> None:
     """Elapsed time is only added to the total while the person is active."""
-    config = PersonBudgetConfig(
-        person_entity_id="person.kid", name="Kid", daily_minutes=60
-    )
     now = dt.datetime(2026, 11, 11, 10, 0, tzinfo=dt.UTC)
     reset_time = dt.time(0, 0)
-    state = PersonBudgetState(last_reset="2026-11-11")
+    state = PersonBudgetState(daily_minutes=60, last_reset="2026-11-11")
 
     idle_state = update_budget(
-        config, state, active=False, elapsed_seconds=120, now=now, reset_time=reset_time
+        state, active=False, elapsed_seconds=120, now=now, reset_time=reset_time
     )
     assert idle_state.accumulated_seconds == 0
 
     active_state = update_budget(
-        config,
-        idle_state,
-        active=True,
-        elapsed_seconds=120,
-        now=now,
-        reset_time=reset_time,
+        idle_state, active=True, elapsed_seconds=120, now=now, reset_time=reset_time
     )
     assert active_state.accumulated_seconds == 120
 
 
 def test_update_budget_resets_after_daily_boundary() -> None:
     """Crossing the configured reset time starts a fresh accumulation."""
-    config = PersonBudgetConfig(
-        person_entity_id="person.kid", name="Kid", daily_minutes=60
-    )
     reset_time = dt.time(0, 0)
-    state = PersonBudgetState(accumulated_seconds=3500, last_reset="2026-11-10")
+    state = PersonBudgetState(
+        daily_minutes=60, accumulated_seconds=3500, last_reset="2026-11-10"
+    )
     now_next_day = dt.datetime(2026, 11, 11, 0, 5, tzinfo=dt.UTC)
 
     new_state = update_budget(
-        config,
-        state,
-        active=True,
-        elapsed_seconds=60,
-        now=now_next_day,
-        reset_time=reset_time,
+        state, active=True, elapsed_seconds=60, now=now_next_day, reset_time=reset_time
     )
 
     assert new_state.last_reset == "2026-11-11"
     assert new_state.accumulated_seconds == 60
 
 
-def test_update_budget_carries_blocked_flag_across_reset() -> None:
-    """blocked_by_budget survives the reset so the caller knows to unblock."""
-    config = PersonBudgetConfig(
-        person_entity_id="person.kid", name="Kid", daily_minutes=60
-    )
+def test_update_budget_preserves_manual_switches_across_reset() -> None:
+    """hard_block, block_override and daily_minutes survive a reset untouched."""
     reset_time = dt.time(0, 0)
     state = PersonBudgetState(
-        accumulated_seconds=3600, last_reset="2026-11-10", blocked_by_budget=True
+        daily_minutes=90,
+        accumulated_seconds=3600,
+        last_reset="2026-11-10",
+        hard_block=True,
+        block_override=True,
     )
     now_next_day = dt.datetime(2026, 11, 11, 0, 5, tzinfo=dt.UTC)
 
     new_state = update_budget(
-        config,
-        state,
-        active=False,
-        elapsed_seconds=0,
-        now=now_next_day,
-        reset_time=reset_time,
+        state, active=False, elapsed_seconds=0, now=now_next_day, reset_time=reset_time
     )
 
-    assert new_state.blocked_by_budget is True
     assert new_state.accumulated_seconds == 0
+    assert new_state.daily_minutes == 90
+    assert new_state.hard_block is True
+    assert new_state.block_override is True
+
+
+def test_add_minutes_gives_back_time_clamped_at_zero() -> None:
+    """A top-up reduces accumulated usage but never below zero."""
+    state = PersonBudgetState(daily_minutes=60, accumulated_seconds=300)
+
+    topped_up = add_minutes(state, 4)
+    assert topped_up.accumulated_seconds == 60  # 300s - 4*60s
+
+    over_topped_up = add_minutes(topped_up, 10)
+    assert over_topped_up.accumulated_seconds == 0
+
+
+def test_refill_resets_accumulated_usage_only() -> None:
+    """Refill zeroes today's usage without touching the other fields."""
+    state = PersonBudgetState(
+        daily_minutes=60, accumulated_seconds=3600, hard_block=True
+    )
+
+    refilled = refill(state)
+
+    assert refilled.accumulated_seconds == 0
+    assert refilled.hard_block is True  # unrelated manual switch untouched
 
 
 def test_remaining_and_exceeded_respect_unlimited_budget() -> None:
     """daily_minutes=0 means unlimited: never exceeded, remaining reported as 0."""
-    unlimited = PersonBudgetConfig(
-        person_entity_id="person.adult", name="Adult", daily_minutes=0
-    )
-    state = PersonBudgetState(accumulated_seconds=999999)
+    unlimited = PersonBudgetState(daily_minutes=0, accumulated_seconds=999999)
 
-    assert is_exceeded(unlimited, state) is False
-    assert remaining_seconds(unlimited, state) == 0
+    assert is_exceeded(unlimited) is False
+    assert remaining_seconds(unlimited) == 0
 
 
 def test_remaining_and_exceeded_at_budget_limit() -> None:
     """Hitting the configured limit exactly counts as exceeded, with 0 remaining."""
-    config = PersonBudgetConfig(
-        person_entity_id="person.kid", name="Kid", daily_minutes=1
-    )
-    state = PersonBudgetState(accumulated_seconds=60)
+    state = PersonBudgetState(daily_minutes=1, accumulated_seconds=60)
 
-    assert is_exceeded(config, state) is True
-    assert remaining_seconds(config, state) == 0
+    assert is_exceeded(state) is True
+    assert remaining_seconds(state) == 0
+
+
+def test_compute_action_hard_block_wins_over_everything() -> None:
+    """A manual hard_block always blocks while enforcement is on at all."""
+    state = PersonBudgetState(daily_minutes=60, hard_block=True, block_override=True)
+
+    action = compute_action(state, exceeded=False, global_enforce=True)
+
+    assert action is EnforcementAction.BLOCK
+
+
+def test_compute_action_exceeded_throttles_by_default() -> None:
+    """An exceeded budget throttles (not blocks) when nothing overrides it."""
+    state = PersonBudgetState(daily_minutes=60)
+
+    action = compute_action(state, exceeded=True, global_enforce=True)
+
+    assert action is EnforcementAction.THROTTLE
+
+
+def test_compute_action_override_suppresses_throttle_not_hard_block() -> None:
+    """block_override lifts the throttle but does not affect a hard_block."""
+    overridden = PersonBudgetState(daily_minutes=60, block_override=True)
+    assert (
+        compute_action(overridden, exceeded=True, global_enforce=True)
+        is EnforcementAction.NONE
+    )
+
+    both = PersonBudgetState(daily_minutes=60, block_override=True, hard_block=True)
+    assert (
+        compute_action(both, exceeded=True, global_enforce=True)
+        is EnforcementAction.BLOCK
+    )
+
+
+def test_compute_action_global_enforce_off_is_a_full_stop() -> None:
+    """Global enforce off overrides even a manual hard_block — pure observe mode."""
+    state = PersonBudgetState(daily_minutes=60, hard_block=True)
+
+    action = compute_action(state, exceeded=True, global_enforce=False)
+
+    assert action is EnforcementAction.NONE
+
+
+def test_compute_kb_per_minute_normal_delta() -> None:
+    """A positive byte delta over one minute converts to KB/minute."""
+    start = dt.datetime(2026, 11, 12, 10, 0, tzinfo=dt.UTC)
+    end = start + dt.timedelta(minutes=1)
+
+    rate = compute_kb_per_minute(0, start, 1024 * 500, end)
+
+    assert rate == 500.0
+
+
+def test_compute_kb_per_minute_counter_rollback_reads_as_zero() -> None:
+    """A smaller counter than before (device reconnected) reads as 0, not negative."""
+    start = dt.datetime(2026, 11, 12, 10, 0, tzinfo=dt.UTC)
+    end = start + dt.timedelta(minutes=1)
+
+    rate = compute_kb_per_minute(1024 * 1000, start, 1024 * 10, end)
+
+    assert rate == 0.0

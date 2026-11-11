@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.util import dt as dt_util
 
@@ -31,13 +31,17 @@ def _today_as_last_reset() -> str:
     return dt_util.now().date().isoformat()
 
 
-def _make_client_coordinator(mac: str, *, active: bool, blocked: bool) -> MagicMock:
+def _make_client_coordinator(
+    mac: str, *, blocked: bool = False, rate_limited: bool = False
+) -> MagicMock:
     """Return a fake OmadaClientCoordinator holding one client."""
     coord = MagicMock()
     coord.site_id = "site-1"
-    coord.data = {mac: {"active": active, "blocked": blocked}}
+    coord.data = {mac: {"blocked": blocked, "rate_limited": rate_limited}}
     coord.api_client.block_client = AsyncMock()
     coord.api_client.unblock_client = AsyncMock()
+    coord.api_client.set_client_rate_limit = AsyncMock()
+    coord.api_client.clear_client_rate_limit = AsyncMock()
     return coord
 
 
@@ -56,74 +60,225 @@ def _make_coordinator(
         client_coordinators=[client_coordinator],
         persons=[
             PersonBudgetConfig(
-                person_entity_id=PERSON_ID, name="Kid", daily_minutes=daily_minutes
+                person_entity_id=PERSON_ID,
+                name="Kid",
+                default_daily_minutes=daily_minutes,
             )
         ],
         reset_time=dt.time(0, 0),
         store=store,
     )
     coordinator.enforce = enforce
+    coordinator._resolve_person_macs = lambda person_id: {CLIENT_MAC}
     hass.states.async_set(
         PERSON_ID, "home", {"device_trackers": ["device_tracker.kid_phone"]}
     )
     return coordinator
 
 
-async def test_budget_coordinator_blocks_client_once_exceeded(
+def _exceeded_state(**overrides: object) -> PersonBudgetState:
+    """Return a state that is already over its 1-minute budget today."""
+    defaults: dict[str, object] = {
+        "daily_minutes": 1,
+        "accumulated_seconds": 3600,
+        "last_reset": _today_as_last_reset(),
+    }
+    defaults.update(overrides)
+    return PersonBudgetState(**defaults)  # type: ignore[arg-type]
+
+
+async def test_budget_coordinator_throttles_when_exceeded_and_enforced(
     hass: HomeAssistant,
 ) -> None:
-    """An exceeded, enforced budget blocks every MAC the person is linked to."""
-    client_coordinator = _make_client_coordinator(
-        CLIENT_MAC, active=True, blocked=False
-    )
+    """An exceeded, enforced budget rate-limits (not blocks) every tracked MAC."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
     coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
-    coordinator.states[PERSON_ID] = PersonBudgetState(
-        accumulated_seconds=3600, last_reset=_today_as_last_reset()
-    )
+    coordinator.states[PERSON_ID] = _exceeded_state()
 
-    # Patch the MAC resolution so the test doesn't need a real entity registry
-    # entry — the coordinator's own resolution is covered in test_budget.py.
-    coordinator._resolve_person_macs = lambda person_id: {CLIENT_MAC}
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.set_client_rate_limit.assert_awaited_once_with(
+        "site-1",
+        CLIENT_MAC,
+        coordinator.throttle_down_kbps,
+        coordinator.throttle_up_kbps,
+    )
+    client_coordinator.api_client.block_client.assert_not_awaited()
+
+
+async def test_budget_coordinator_hard_block_wins_over_throttle(
+    hass: HomeAssistant,
+) -> None:
+    """A manual hard_block fully blocks instead of throttling, even if exceeded."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.states[PERSON_ID] = _exceeded_state(hard_block=True)
 
     await coordinator._async_update_data()
 
     client_coordinator.api_client.block_client.assert_awaited_once_with(
         "site-1", CLIENT_MAC
     )
+    client_coordinator.api_client.set_client_rate_limit.assert_not_awaited()
 
 
-async def test_budget_coordinator_does_not_block_when_observe_only(
+async def test_budget_coordinator_block_override_suppresses_throttle(
     hass: HomeAssistant,
 ) -> None:
-    """With enforcement off, an exceeded budget never calls block_client."""
-    client_coordinator = _make_client_coordinator(
-        CLIENT_MAC, active=True, blocked=False
-    )
-    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
-    coordinator._resolve_person_macs = lambda person_id: {CLIENT_MAC}
+    """block_override counts usage but enforces nothing while it's on."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.states[PERSON_ID] = _exceeded_state(block_override=True)
 
-    # Force the state to already be over budget before the tick.
-    coordinator.states[PERSON_ID] = PersonBudgetState(
-        accumulated_seconds=3600, last_reset=_today_as_last_reset()
-    )
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.set_client_rate_limit.assert_not_awaited()
+    client_coordinator.api_client.block_client.assert_not_awaited()
+
+
+async def test_budget_coordinator_observe_only_enforces_nothing(
+    hass: HomeAssistant,
+) -> None:
+    """With the global enforce switch off, nothing is throttled or blocked."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.states[PERSON_ID] = _exceeded_state(hard_block=True)
 
     await coordinator._async_update_data()
 
     client_coordinator.api_client.block_client.assert_not_awaited()
+    client_coordinator.api_client.set_client_rate_limit.assert_not_awaited()
 
 
-async def test_budget_coordinator_unblocks_after_reset(hass: HomeAssistant) -> None:
-    """A budget-blocked client is unblocked once a new period starts."""
-    client_coordinator = _make_client_coordinator(
-        CLIENT_MAC, active=False, blocked=True
-    )
+async def test_budget_coordinator_clears_throttle_once_no_longer_exceeded(
+    hass: HomeAssistant,
+) -> None:
+    """Falling back under budget lifts a previously-applied throttle."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC, rate_limited=True)
     coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
-    coordinator._resolve_person_macs = lambda person_id: {CLIENT_MAC}
-
     coordinator.states[PERSON_ID] = PersonBudgetState(
-        accumulated_seconds=3600,
-        last_reset="2000-01-01",  # forces a reset on the next tick
-        blocked_by_budget=True,
+        daily_minutes=60, accumulated_seconds=0, last_reset=_today_as_last_reset()
+    )
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.clear_client_rate_limit.assert_awaited_once_with(
+        "site-1", CLIENT_MAC
+    )
+
+
+_DT_UTIL_NOW = "custom_components.omada_open_api.coordinator.dt_util.now"
+
+
+async def test_budget_coordinator_activity_requires_traffic_above_threshold(
+    hass: HomeAssistant,
+) -> None:
+    """A connected-but-idle client (low traffic rate) never accrues budget usage."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.data[CLIENT_MAC]["traffic_down"] = 0
+    client_coordinator.data[CLIENT_MAC]["traffic_up"] = 0
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.active_kb_per_minute = 200
+    coordinator.states[PERSON_ID] = PersonBudgetState(
+        daily_minutes=60, last_reset=_today_as_last_reset()
+    )
+
+    tick_0 = dt_util.now()
+    with patch(_DT_UTIL_NOW, return_value=tick_0):
+        await coordinator._async_update_data()  # First tick: establishes the baseline.
+
+    # One minute later, traffic barely moved — well under the KB/minute threshold.
+    client_coordinator.data[CLIENT_MAC]["traffic_down"] = 1024  # 1 KB total
+    with patch(_DT_UTIL_NOW, return_value=tick_0 + dt.timedelta(minutes=1)):
+        await coordinator._async_update_data()
+
+    assert coordinator.states[PERSON_ID].accumulated_seconds == 0
+
+
+async def test_budget_coordinator_activity_counts_above_threshold(
+    hass: HomeAssistant,
+) -> None:
+    """A high traffic rate between two ticks counts as active usage."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.data[CLIENT_MAC]["traffic_down"] = 0
+    client_coordinator.data[CLIENT_MAC]["traffic_up"] = 0
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.active_kb_per_minute = 200
+    coordinator.states[PERSON_ID] = PersonBudgetState(
+        daily_minutes=60, last_reset=_today_as_last_reset()
+    )
+
+    tick_0 = dt_util.now()
+    with patch(_DT_UTIL_NOW, return_value=tick_0):
+        await coordinator._async_update_data()  # First tick: establishes the baseline.
+
+    # One minute later, ~1000 KB/min of traffic — well above the threshold.
+    client_coordinator.data[CLIENT_MAC]["traffic_down"] = 1024 * 1000
+    with patch(_DT_UTIL_NOW, return_value=tick_0 + dt.timedelta(minutes=1)):
+        await coordinator._async_update_data()
+
+    assert coordinator.states[PERSON_ID].accumulated_seconds > 0
+
+
+async def test_async_set_daily_minutes_persists_live_edit(hass: HomeAssistant) -> None:
+    """Setting daily minutes live updates state and persists it."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+
+    with patch.object(coordinator, "async_request_refresh", new=AsyncMock()):
+        await coordinator.async_set_daily_minutes(PERSON_ID, 90)
+
+    assert coordinator.states[PERSON_ID].daily_minutes == 90
+    coordinator._store.async_save.assert_awaited()
+
+
+async def test_async_set_hard_block_persists(hass: HomeAssistant) -> None:
+    """Toggling the hard-block switch updates and persists state."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+
+    with patch.object(coordinator, "async_request_refresh", new=AsyncMock()):
+        await coordinator.async_set_hard_block(PERSON_ID, True)
+
+    assert coordinator.states[PERSON_ID].hard_block is True
+
+
+async def test_async_add_minutes_reduces_accumulated_usage(hass: HomeAssistant) -> None:
+    """A top-up button reduces today's accumulated usage."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.states[PERSON_ID] = PersonBudgetState(
+        daily_minutes=60, accumulated_seconds=600
+    )
+
+    with patch.object(coordinator, "async_request_refresh", new=AsyncMock()):
+        await coordinator.async_add_minutes(PERSON_ID, 5)
+
+    assert coordinator.states[PERSON_ID].accumulated_seconds == 300
+
+
+async def test_async_refill_resets_accumulated_usage(hass: HomeAssistant) -> None:
+    """Refill zeroes today's accumulated usage."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.states[PERSON_ID] = PersonBudgetState(
+        daily_minutes=60, accumulated_seconds=3600
+    )
+
+    with patch.object(coordinator, "async_request_refresh", new=AsyncMock()):
+        await coordinator.async_refill(PERSON_ID)
+
+    assert coordinator.states[PERSON_ID].accumulated_seconds == 0
+
+
+async def test_budget_coordinator_action_none_unblocks_hard_block_lifted(
+    hass: HomeAssistant,
+) -> None:
+    """Turning off a hard_block lifts a block the coordinator itself applied."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC, blocked=True)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.states[PERSON_ID] = PersonBudgetState(
+        daily_minutes=60, accumulated_seconds=0, last_reset=_today_as_last_reset()
     )
 
     await coordinator._async_update_data()

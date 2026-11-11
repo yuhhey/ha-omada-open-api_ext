@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 from datetime import timedelta
 import logging
@@ -13,15 +14,23 @@ from homeassistant.util import dt as dt_util
 
 from .api import OmadaApiClient, OmadaApiError
 from .budget import (
+    EnforcementAction,
     PersonBudgetConfig,
     PersonBudgetState,
+    add_minutes,
+    compute_action,
+    compute_kb_per_minute,
     is_exceeded,
+    refill,
     resolve_person_macs,
     update_budget,
 )
 from .clients import process_client
 from .const import (
     BUDGET_SCAN_INTERVAL,
+    DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+    DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+    DEFAULT_BUDGET_THROTTLE_UP_KBPS,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_FIRMWARE_CHECK_INTERVAL,
     DEFAULT_RADIO_UTIL_INTERVAL,
@@ -37,6 +46,8 @@ from .devices import process_device
 from .threat_heatmap import aggregate_threat_points, compute_window
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.storage import Store
 
@@ -1552,9 +1563,12 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     """Coordinator enforcing per-person daily Wi-Fi time budgets.
 
     Accumulates "active" seconds per `person` entity (resolved from this
-    integration's own client device trackers, see `budget.py`) and blocks a
-    person's tracked clients once their configured daily budget is used up.
-    State is persisted via `store` so accumulated usage survives restarts.
+    integration's own client device trackers, see `budget.py`), using a
+    KB/minute traffic-rate threshold rather than mere connectedness so an
+    idle-but-associated device doesn't burn the budget. An exhausted budget
+    throttles a person's clients (gentle); a separate per-person hard_block
+    switch fully blocks regardless of budget. State is persisted via `store`
+    so accumulated usage and the manual switches survive restarts.
     """
 
     def __init__(
@@ -1564,6 +1578,9 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         persons: list[PersonBudgetConfig],
         reset_time: dt.time,
         store: Store[dict[str, Any]],
+        throttle_down_kbps: int = DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+        throttle_up_kbps: int = DEFAULT_BUDGET_THROTTLE_UP_KBPS,
+        active_kb_per_minute: float = DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
         scan_interval: int = BUDGET_SCAN_INTERVAL,
     ) -> None:
         """Initialize the budget coordinator.
@@ -1571,11 +1588,15 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         Args:
             hass: Home Assistant instance
             client_coordinators: Client coordinators to read activity from
-                and to enforce blocks/unblocks through.
-            persons: Configured per-person daily budgets.
+                and to enforce throttle/block through.
+            persons: Configured persons; seeds each one's live state on
+                first run (a later restart restores the live values instead).
             reset_time: Local time at which each person's budget resets.
-            store: Storage used to persist accumulated usage and the
-                enforce toggle across restarts.
+            store: Storage used to persist state across restarts.
+            throttle_down_kbps: Download speed left once a budget is exhausted.
+            throttle_up_kbps: Upload speed left once a budget is exhausted.
+            active_kb_per_minute: Traffic rate above which a person's device
+                counts as actively using the network, not merely connected.
             scan_interval: Update interval in seconds.
 
         """
@@ -1590,12 +1611,20 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             person.person_entity_id: person for person in persons
         }
         self.reset_time = reset_time
+        self.throttle_down_kbps = throttle_down_kbps
+        self.throttle_up_kbps = throttle_up_kbps
+        self.active_kb_per_minute = active_kb_per_minute
         self._store = store
         self.enforce = False
         self.states: dict[str, PersonBudgetState] = {
-            person_id: PersonBudgetState() for person_id in self.persons
+            person_id: PersonBudgetState(daily_minutes=person.default_daily_minutes)
+            for person_id, person in self.persons.items()
         }
         self._last_tick: dt.datetime | None = None
+        # Cumulative (down+up) byte counters from the previous poll, per MAC —
+        # used to compute each client's KB/minute rate. Keyed by MAC, value is
+        # (total_bytes, timestamp).
+        self._prev_traffic: dict[str, tuple[float, dt.datetime]] = {}
 
     async def async_load(self) -> None:
         """Restore persisted per-person state and the enforce toggle."""
@@ -1604,10 +1633,13 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         for person_id, data in stored.get("persons", {}).items():
             if person_id not in self.persons:
                 continue  # Person no longer configured; drop stale state.
+            config = self.persons[person_id]
             self.states[person_id] = PersonBudgetState(
+                daily_minutes=data.get("daily_minutes", config.default_daily_minutes),
                 accumulated_seconds=data.get("accumulated_seconds", 0.0),
                 last_reset=data.get("last_reset"),
-                blocked_by_budget=data.get("blocked_by_budget", False),
+                hard_block=data.get("hard_block", False),
+                block_override=data.get("block_override", False),
             )
 
     async def async_set_enforce(self, enforce: bool) -> None:
@@ -1616,17 +1648,69 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         await self._async_persist()
         await self.async_request_refresh()
 
+    async def async_set_daily_minutes(self, person_id: str, minutes: int) -> None:
+        """Live-edit a person's daily budget (persisted; options flow only seeds it)."""
+        await self._async_update_state(
+            person_id, lambda state: dataclasses.replace(state, daily_minutes=minutes)
+        )
+
+    async def async_set_hard_block(self, person_id: str, value: bool) -> None:
+        """Set the manual, budget-independent hard-block switch for a person."""
+        await self._async_update_state(
+            person_id, lambda state: dataclasses.replace(state, hard_block=value)
+        )
+
+    async def async_set_block_override(self, person_id: str, value: bool) -> None:
+        """Set the manual override that counts usage without enforcing it."""
+        await self._async_update_state(
+            person_id, lambda state: dataclasses.replace(state, block_override=value)
+        )
+
+    async def async_add_minutes(self, person_id: str, minutes: float) -> None:
+        """Give a person back `minutes` of budget for today."""
+        await self._async_update_state(
+            person_id, lambda state: add_minutes(state, minutes)
+        )
+
+    async def async_refill(self, person_id: str) -> None:
+        """Reset a person's usage for today, as a fresh period would."""
+        await self._async_update_state(person_id, refill)
+
+    async def _async_update_state(
+        self, person_id: str, update: Callable[[PersonBudgetState], PersonBudgetState]
+    ) -> None:
+        """Apply `update` to a person's state, then persist and refresh."""
+        state = self.states.get(person_id)
+        if state is None:
+            return
+        self.states[person_id] = update(state)
+        await self._async_persist()
+        await self.async_request_refresh()
+
     def _resolve_person_macs(self, person_entity_id: str) -> set[str]:
         """Return this integration's client MACs linked to a person."""
         return resolve_person_macs(self.hass, person_entity_id)
 
-    def _active_macs(self) -> set[str]:
-        """Return every MAC currently reported active by any client coordinator."""
+    def _compute_active_macs(self, now: dt.datetime) -> set[str]:
+        """Return every MAC whose traffic rate meets the active threshold.
+
+        A device merely connected but idle doesn't count — only one whose
+        cumulative traffic has grown fast enough since the last poll. The
+        first poll for a MAC never counts as active (no prior sample yet),
+        matching the device traffic-rate pattern used elsewhere.
+        """
         active: set[str] = set()
         for coord in self.client_coordinators:
             for mac, client in coord.data.items():
-                if client.get("active"):
-                    active.add(mac)
+                total_bytes = (client.get("traffic_down") or 0) + (
+                    client.get("traffic_up") or 0
+                )
+                prev = self._prev_traffic.get(mac)
+                if prev is not None:
+                    rate = compute_kb_per_minute(prev[0], prev[1], total_bytes, now)
+                    if rate >= self.active_kb_per_minute:
+                        active.add(mac)
+                self._prev_traffic[mac] = (total_bytes, now)
         return active
 
     def _find_coordinator_for_mac(self, mac: str) -> OmadaClientCoordinator | None:
@@ -1642,87 +1726,93 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         elapsed = (now - self._last_tick).total_seconds() if self._last_tick else 0.0
         self._last_tick = now
 
-        active_macs = self._active_macs()
+        active_macs = self._compute_active_macs(now)
         result: dict[str, dict[str, Any]] = {}
 
         for person_id, config in self.persons.items():
-            state = self.states.get(person_id, PersonBudgetState())
+            state = self.states.get(
+                person_id, PersonBudgetState(daily_minutes=config.default_daily_minutes)
+            )
             macs = self._resolve_person_macs(person_id)
             active = any(mac in active_macs for mac in macs)
             state = update_budget(
-                config,
                 state,
                 active=active,
                 elapsed_seconds=elapsed,
                 now=now,
                 reset_time=self.reset_time,
             )
-            exceeded = is_exceeded(config, state)
-            await self._async_enforce(config, state, macs, exceeded=exceeded)
+            exceeded = is_exceeded(state)
+            action = compute_action(
+                state, exceeded=exceeded, global_enforce=self.enforce
+            )
+            await self._async_enforce_action(config, macs, action)
             self.states[person_id] = state
             result[person_id] = {
                 "accumulated_seconds": state.accumulated_seconds,
                 "exceeded": exceeded,
+                "action": action,
             }
 
         await self._async_persist()
         return result
 
-    async def _async_enforce(
+    async def _async_enforce_action(
         self,
         config: PersonBudgetConfig,
-        state: PersonBudgetState,
         macs: set[str],
-        *,
-        exceeded: bool,
+        action: EnforcementAction,
     ) -> None:
-        """Block a person's clients once exceeded, unblock once no longer so."""
-        if exceeded and self.enforce:
-            for mac in macs:
-                coord = self._find_coordinator_for_mac(mac)
-                if coord is None:
-                    continue
-                if coord.data.get(mac, {}).get("blocked"):
-                    continue
-                try:
-                    await coord.api_client.block_client(coord.site_id, mac)
-                except OmadaApiError:
-                    _LOGGER.warning(
-                        "Failed to block %s for exhausted budget of %s",
-                        mac,
-                        config.name,
-                    )
-                    continue
-                state.blocked_by_budget = True
-        elif state.blocked_by_budget and not exceeded:
-            for mac in macs:
-                coord = self._find_coordinator_for_mac(mac)
-                if coord is None:
-                    continue
-                if not coord.data.get(mac, {}).get("blocked"):
-                    continue
-                try:
-                    await coord.api_client.unblock_client(coord.site_id, mac)
-                except OmadaApiError:
-                    _LOGGER.warning(
-                        "Failed to unblock %s after budget reset for %s",
-                        mac,
-                        config.name,
-                    )
-                    continue
-            state.blocked_by_budget = False
+        """Reconcile each of a person's clients toward the desired `action`.
+
+        Reads each client's live, controller-reported block/rate-limit state
+        to skip a call that's already in effect, and to lift whichever one
+        doesn't belong to the current action (e.g. unblock before throttling
+        a client a hard_block had previously blocked).
+        """
+        for mac in macs:
+            coord = self._find_coordinator_for_mac(mac)
+            if coord is None:
+                continue
+            client = coord.data.get(mac, {})
+            is_blocked = bool(client.get("blocked"))
+            is_rate_limited = bool(client.get("rate_limited"))
+            try:
+                if action is EnforcementAction.BLOCK:
+                    if not is_blocked:
+                        await coord.api_client.block_client(coord.site_id, mac)
+                elif action is EnforcementAction.THROTTLE:
+                    if is_blocked:
+                        await coord.api_client.unblock_client(coord.site_id, mac)
+                    if not is_rate_limited:
+                        await coord.api_client.set_client_rate_limit(
+                            coord.site_id,
+                            mac,
+                            self.throttle_down_kbps,
+                            self.throttle_up_kbps,
+                        )
+                else:
+                    if is_blocked:
+                        await coord.api_client.unblock_client(coord.site_id, mac)
+                    if is_rate_limited:
+                        await coord.api_client.clear_client_rate_limit(
+                            coord.site_id, mac
+                        )
+            except OmadaApiError:
+                _LOGGER.warning(
+                    "Failed to apply action %s to %s for %s",
+                    action,
+                    mac,
+                    config.name,
+                )
 
     async def _async_persist(self) -> None:
-        """Save accumulated usage and the enforce toggle to storage."""
+        """Save every person's full state and the enforce toggle to storage."""
         await self._store.async_save(
             {
                 "enforce": self.enforce,
                 "persons": {
-                    person_id: {
-                        "accumulated_seconds": state.accumulated_seconds,
-                        "last_reset": state.last_reset,
-                        "blocked_by_budget": state.blocked_by_budget,
-                    }
+                    person_id: dataclasses.asdict(state)
                     for person_id, state in self.states.items()
                 },
             }
