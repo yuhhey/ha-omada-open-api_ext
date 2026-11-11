@@ -204,9 +204,20 @@ async def async_setup_entry(  # pylint: disable=too-many-branches,too-many-state
         _async_check_new_clients()
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
 
-    # --- Wi-Fi budget enforcement toggle (observe-only until turned on) ---
+    # --- Wi-Fi budget switches (observe-only until the enforce switch is on) ---
     if has_write_access and rd.budget_coordinator is not None:
-        async_add_entities([OmadaBudgetEnforcementSwitch(rd.budget_coordinator)])
+        budget_coordinator = rd.budget_coordinator
+        budget_entities: list[SwitchEntity] = [
+            OmadaBudgetEnforcementSwitch(budget_coordinator)
+        ]
+        for person_entity_id in budget_coordinator.persons:
+            budget_entities.append(
+                OmadaPersonHardBlockSwitch(budget_coordinator, person_entity_id)
+            )
+            budget_entities.append(
+                OmadaPersonBlockOverrideSwitch(budget_coordinator, person_entity_id)
+            )
+        async_add_entities(budget_entities)
 
 
 class OmadaPoeSwitch(
@@ -453,12 +464,117 @@ class OmadaBudgetEnforcementSwitch(
         return self.coordinator.last_update_success
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Start blocking clients whose budget is exceeded."""
+        """Start throttling clients whose budget is exceeded (or hard-blocking)."""
         await self.coordinator.async_set_enforce(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Stop enforcing — only track and report budgets from now on."""
         await self.coordinator.async_set_enforce(False)
+
+
+class OmadaPersonHardBlockSwitch(
+    OmadaEntity[OmadaBudgetCoordinator],
+    SwitchEntity,
+):
+    """Manual, budget-independent full block for one person (e.g. bedtime).
+
+    Wins over the budget's own throttle whenever the global enforce switch
+    is on — it does not need the person to have exceeded their budget.
+    """
+
+    _attr_device_class = SwitchDeviceClass.SWITCH
+    _attr_icon = ICON_BUDGET
+    _attr_translation_key = "wifi_budget_hard_block"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self, coordinator: OmadaBudgetCoordinator, person_entity_id: str
+    ) -> None:
+        """Initialize the hard-block switch for `person_entity_id`."""
+        super().__init__(coordinator)
+        self._person_entity_id = person_entity_id
+        config = coordinator.persons[person_entity_id]
+        self._attr_unique_id = f"{DOMAIN}_budget_{person_entity_id}_hard_block"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"budget_{person_entity_id}")},
+            name=config.name,
+            manufacturer="Wi-Fi Budget",
+            model="Person Budget",
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True while this person is manually hard-blocked."""
+        state = self.coordinator.states.get(self._person_entity_id)
+        return state.hard_block if state is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return (
+            self.coordinator.last_update_success
+            and self._person_entity_id in self.coordinator.states
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Fully block this person's clients, regardless of their budget."""
+        await self.coordinator.async_set_hard_block(self._person_entity_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Lift the manual block; the budget's own throttle still applies."""
+        await self.coordinator.async_set_hard_block(self._person_entity_id, False)
+
+
+class OmadaPersonBlockOverrideSwitch(
+    OmadaEntity[OmadaBudgetCoordinator],
+    SwitchEntity,
+):
+    """Count a person's usage without ever enforcing their budget.
+
+    Does not affect a manual hard_block — see `OmadaPersonHardBlockSwitch`.
+    """
+
+    _attr_device_class = SwitchDeviceClass.SWITCH
+    _attr_icon = ICON_BUDGET
+    _attr_translation_key = "wifi_budget_override"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self, coordinator: OmadaBudgetCoordinator, person_entity_id: str
+    ) -> None:
+        """Initialize the override switch for `person_entity_id`."""
+        super().__init__(coordinator)
+        self._person_entity_id = person_entity_id
+        config = coordinator.persons[person_entity_id]
+        self._attr_unique_id = f"{DOMAIN}_budget_{person_entity_id}_override"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"budget_{person_entity_id}")},
+            name=config.name,
+            manufacturer="Wi-Fi Budget",
+            model="Person Budget",
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True while this person's exceeded budget is not enforced."""
+        state = self.coordinator.states.get(self._person_entity_id)
+        return state.block_override if state is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return (
+            self.coordinator.last_update_success
+            and self._person_entity_id in self.coordinator.states
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Stop enforcing this person's budget; usage is still counted."""
+        await self.coordinator.async_set_block_override(self._person_entity_id, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Resume enforcing this person's budget once it's exceeded."""
+        await self.coordinator.async_set_block_override(self._person_entity_id, False)
 
 
 class OmadaLedSwitch(

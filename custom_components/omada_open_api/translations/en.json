@@ -630,6 +630,17 @@
             },
             "wifi_budget_enforce": {
                 "name": "Wi-Fi budget enforcement"
+            },
+            "wifi_budget_hard_block": {
+                "name": "Wi-Fi budget hard block"
+            },
+            "wifi_budget_override": {
+                "name": "Wi-Fi budget override"
+            }
+        },
+        "number": {
+            "wifi_budget_daily_minutes": {
+                "name": "Wi-Fi budget daily minutes"
             }
         },
         "button": {
@@ -647,6 +658,15 @@
             },
             "wan_speed_test": {
                 "name": "{port_name} run speed test"
+            },
+            "wifi_budget_add_15_min": {
+                "name": "Wi-Fi budget +15 min"
+            },
+            "wifi_budget_add_30_min": {
+                "name": "Wi-Fi budget +30 min"
+            },
+            "wifi_budget_refill": {
+                "name": "Wi-Fi budget refill"
             }
         },
         "update": {
