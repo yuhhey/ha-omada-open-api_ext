@@ -142,7 +142,10 @@ class OmadaApiClient:
                             _LOGGER.error(
                                 "HTTP error %s: %s", response.status, response_text
                             )
-                        raise OmadaApiError(f"HTTP {response.status}: {response_text}")
+                        raise OmadaApiError(
+                            f"HTTP {response.status}: {response_text}",
+                            status_code=response.status,
+                        )
 
                     result = await response.json(content_type=None)
                     error_code = result.get("errorCode")
@@ -1768,10 +1771,16 @@ class OmadaApiClient:
 class OmadaApiError(Exception):
     """General API exception."""
 
-    def __init__(self, message: str, error_code: int | None = None) -> None:
-        """Initialize with optional error code."""
+    def __init__(
+        self,
+        message: str,
+        error_code: int | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        """Initialize with optional API error code and HTTP status code."""
         super().__init__(message)
         self.error_code = error_code
+        self.status_code = status_code
 
 
 class OmadaApiAuthError(OmadaApiError):
