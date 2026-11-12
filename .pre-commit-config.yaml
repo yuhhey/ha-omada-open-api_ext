@@ -39,7 +39,13 @@ repos:
     rev: v4.0.5
     hooks:
       - id: pylint
-        args: [--rcfile=pyproject.toml]
+        # --jobs=1 overrides pyproject.toml's `jobs = 2`: pylint's multiprocess
+        # path pickles the linter with `dill`, and no released `dill` (as of
+        # this writing, including 0.4.1) supports a `code` object without
+        # `co_lnotab`, which newer CPython versions have dropped. Single-job
+        # avoids that path entirely; this only affects this hook's own run,
+        # not `make lint`/CI, which keep the configured parallel jobs.
+        args: [--rcfile=pyproject.toml, --jobs=1]
         files: ^custom_components/omada_open_api/
 
   - repo: https://github.com/pre-commit/mirrors-mypy

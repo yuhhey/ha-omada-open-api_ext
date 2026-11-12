@@ -24,6 +24,7 @@ from homeassistant.helpers.selector import (
 )
 import voluptuous as vol
 
+from .budget import resolve_person_macs
 from .const import (
     AUTH_MODE_OPENAPI,
     AUTH_MODE_WEB_SESSION,
@@ -31,6 +32,15 @@ from .const import (
     CONF_API_URL,
     CONF_APP_SCAN_INTERVAL,
     CONF_AUTH_MODE,
+    CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+    CONF_BUDGET_BLOCK_UNKNOWN_MACS,
+    CONF_BUDGET_EXEMPT_MACS,
+    CONF_BUDGET_EXEMPT_SSIDS,
+    CONF_BUDGET_PERSONS,
+    CONF_BUDGET_RESET_TIME,
+    CONF_BUDGET_THROTTLE_DOWN_KBPS,
+    CONF_BUDGET_THROTTLE_UP_KBPS,
+    CONF_BUDGET_USAGE_LOG,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -48,6 +58,7 @@ from .const import (
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     CONF_ENABLE_WAN_SPEED_TEST,
+    CONF_ENABLE_WIFI_BUDGET,
     CONF_OMADA_ID,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -62,6 +73,10 @@ from .const import (
     CONTROLLER_TYPE_FUSION,
     CONTROLLER_TYPE_LOCAL,
     DEFAULT_APP_SCAN_INTERVAL,
+    DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+    DEFAULT_BUDGET_RESET_TIME,
+    DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+    DEFAULT_BUDGET_THROTTLE_UP_KBPS,
     DEFAULT_CLIENT_SCAN_INTERVAL,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_DISCONNECT_TIMEOUT,
@@ -74,6 +89,8 @@ from .const import (
 )
 
 if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
     from .auth import OmadaAuthStrategy
 
 _LOGGER = logging.getLogger(__name__)
@@ -165,6 +182,21 @@ def filter_clients_by_ssids(
         return clients
     filter_set = set(ssid_filter)
     return [c for c in clients if not c.get("wireless") or c.get("ssid") in filter_set]
+
+
+def _eligible_budget_persons(hass: HomeAssistant) -> dict[str, str]:
+    """Return person entities with a matching client tracker, by friendly name.
+
+    A person with no matching tracker has nothing for this integration to
+    budget and is left out of the options-flow selection list.
+    """
+    eligible: dict[str, str] = {}
+    for state in hass.states.async_all("person"):
+        if resolve_person_macs(hass, state.entity_id):
+            eligible[state.entity_id] = state.attributes.get(
+                "friendly_name", state.entity_id
+            )
+    return eligible
 
 
 class OmadaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -1475,6 +1507,10 @@ class OmadaOptionsFlowHandler(OptionsFlow):
         # belonging to currently-hidden SSIDs. None until first initialized
         # from the persisted entry options.
         self._working_client_macs: list[str] | None = None
+        # Working set of {person_entity_id: daily_minutes}, tracked across a
+        # person-selection change in the Wi-Fi budget step the same way
+        # _working_client_macs is. None until first initialized from options.
+        self._working_budget_persons: dict[str, int] | None = None
         # Fusion (web_session) support: these entries store no access_token,
         # so a fresh login is required each time the options flow needs to
         # call the clients/applications endpoints.
@@ -1600,6 +1636,8 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                 "client_entity_settings",
                 "site_entity_settings",
                 "gateway_entity_settings",
+                "wifi_budget",
+                "wifi_budget_unknown_macs",
             ],
         )
 
@@ -1669,6 +1707,234 @@ class OmadaOptionsFlowHandler(OptionsFlow):
         return self.async_show_form(
             step_id="tracker_settings",
             data_schema=data_schema,
+        )
+
+    async def async_step_wifi_budget(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle Wi-Fi budget settings: persons, daily minutes, reset time.
+
+        Saves on every valid submission. A newly-selected person with no
+        visible minutes field yet (it only appears once they're selected)
+        defaults to 60 daily minutes; revisiting this step afterward shows
+        that value pre-filled and editable, the same way `_working_client_macs`
+        tracks a selection across re-renders in `async_step_client_selection`.
+        """
+        opts = self.config_entry.options
+        eligible = _eligible_budget_persons(self.hass)
+
+        if self._working_budget_persons is None:
+            stored = opts.get(CONF_BUDGET_PERSONS, {})
+            self._working_budget_persons = {
+                person_id: data.get("daily_minutes", 60)
+                for person_id, data in stored.items()
+                if person_id in eligible
+            }
+
+        if not eligible:
+            return self.async_abort(reason="no_budget_persons")
+
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            selected: list[str] = user_input.get(CONF_BUDGET_PERSONS, [])
+            for person_id in selected:
+                minutes = user_input.get(f"minutes_{person_id}")
+                if minutes is not None:
+                    self._working_budget_persons[person_id] = int(minutes)
+                else:
+                    self._working_budget_persons.setdefault(person_id, 60)
+            # Drop persons that were deselected this round.
+            self._working_budget_persons = {
+                person_id: minutes
+                for person_id, minutes in self._working_budget_persons.items()
+                if person_id in selected
+            }
+
+            reset_time = user_input.get(
+                CONF_BUDGET_RESET_TIME, DEFAULT_BUDGET_RESET_TIME
+            )
+            try:
+                dt.datetime.strptime(reset_time, "%H:%M")
+            except ValueError:
+                errors["base"] = "invalid_reset_time"
+            else:
+                return self.async_create_entry(
+                    title="",
+                    data={
+                        **opts,
+                        CONF_ENABLE_WIFI_BUDGET: user_input.get(
+                            CONF_ENABLE_WIFI_BUDGET, False
+                        ),
+                        CONF_BUDGET_RESET_TIME: reset_time,
+                        CONF_BUDGET_THROTTLE_DOWN_KBPS: user_input.get(
+                            CONF_BUDGET_THROTTLE_DOWN_KBPS,
+                            DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+                        ),
+                        CONF_BUDGET_THROTTLE_UP_KBPS: user_input.get(
+                            CONF_BUDGET_THROTTLE_UP_KBPS,
+                            DEFAULT_BUDGET_THROTTLE_UP_KBPS,
+                        ),
+                        CONF_BUDGET_ACTIVE_KB_PER_MINUTE: user_input.get(
+                            CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+                            DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+                        ),
+                        CONF_BUDGET_USAGE_LOG: user_input.get(
+                            CONF_BUDGET_USAGE_LOG, False
+                        ),
+                        CONF_BUDGET_PERSONS: {
+                            person_id: {
+                                "name": eligible[person_id],
+                                "daily_minutes": minutes,
+                            }
+                            for person_id, minutes in self._working_budget_persons.items()
+                        },
+                    },
+                )
+
+        schema_fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_ENABLE_WIFI_BUDGET,
+                default=opts.get(CONF_ENABLE_WIFI_BUDGET, False),
+            ): bool,
+            vol.Optional(
+                CONF_BUDGET_PERSONS,
+                default=list(self._working_budget_persons),
+            ): SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=person_id, label=name)
+                        for person_id, name in eligible.items()
+                    ],
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            ),
+        }
+        for person_id, minutes in self._working_budget_persons.items():
+            schema_fields[vol.Optional(f"minutes_{person_id}", default=minutes)] = (
+                vol.All(vol.Coerce(int), vol.Range(min=0, max=1440))
+            )
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_RESET_TIME,
+                default=opts.get(CONF_BUDGET_RESET_TIME, DEFAULT_BUDGET_RESET_TIME),
+            )
+        ] = str
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_THROTTLE_DOWN_KBPS,
+                default=opts.get(
+                    CONF_BUDGET_THROTTLE_DOWN_KBPS, DEFAULT_BUDGET_THROTTLE_DOWN_KBPS
+                ),
+            )
+        ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_THROTTLE_UP_KBPS,
+                default=opts.get(
+                    CONF_BUDGET_THROTTLE_UP_KBPS, DEFAULT_BUDGET_THROTTLE_UP_KBPS
+                ),
+            )
+        ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+                default=opts.get(
+                    CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+                    DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+                ),
+            )
+        ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_USAGE_LOG,
+                default=opts.get(CONF_BUDGET_USAGE_LOG, False),
+            )
+        ] = bool
+
+        return self.async_show_form(
+            step_id="wifi_budget",
+            data_schema=vol.Schema(schema_fields),
+            errors=errors,
+        )
+
+    async def async_step_wifi_budget_unknown_macs(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the unknown-client default-deny gate for the Wi-Fi budget.
+
+        Separate from `async_step_wifi_budget` since this is a general
+        network-security gate — block any client not resolved for a
+        budgeted person — not a per-person budget setting.
+        """
+        opts = self.config_entry.options
+
+        if user_input is not None:
+            exempt_macs_raw: str = user_input.get(CONF_BUDGET_EXEMPT_MACS, "")
+            exempt_macs = [m.strip() for m in exempt_macs_raw.split(",") if m.strip()]
+            return self.async_create_entry(
+                title="",
+                data={
+                    **opts,
+                    CONF_BUDGET_BLOCK_UNKNOWN_MACS: user_input.get(
+                        CONF_BUDGET_BLOCK_UNKNOWN_MACS, False
+                    ),
+                    CONF_BUDGET_EXEMPT_MACS: exempt_macs,
+                    CONF_BUDGET_EXEMPT_SSIDS: user_input.get(
+                        CONF_BUDGET_EXEMPT_SSIDS, []
+                    ),
+                },
+            )
+
+        self._api_url = self.config_entry.data[CONF_API_URL]
+        self._omada_id = self.config_entry.data[CONF_OMADA_ID]
+        selected_site_ids: list[str] = self.config_entry.data.get(
+            CONF_SELECTED_SITES, []
+        )
+
+        all_clients: list[dict[str, Any]] = []
+        try:
+            await self._ensure_fusion_auth()
+            if self._fusion_csrf_token is None and self._live_auth is None:
+                self._access_token = self.config_entry.data[CONF_ACCESS_TOKEN]
+            for site_id in selected_site_ids:
+                all_clients.extend(await self._get_clients(site_id))
+        except Exception:
+            _LOGGER.exception("Failed to fetch clients for exempt-SSID extraction")
+
+        current_exempt_ssids: list[str] = opts.get(CONF_BUDGET_EXEMPT_SSIDS, [])
+        ssid_options = sorted(
+            set(extract_ssids_from_clients(all_clients)) | set(current_exempt_ssids)
+        )
+
+        schema_fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_BUDGET_BLOCK_UNKNOWN_MACS,
+                default=opts.get(CONF_BUDGET_BLOCK_UNKNOWN_MACS, False),
+            ): bool,
+            vol.Optional(
+                CONF_BUDGET_EXEMPT_MACS,
+                default=", ".join(opts.get(CONF_BUDGET_EXEMPT_MACS, [])),
+            ): str,
+        }
+        if ssid_options:
+            schema_fields[
+                vol.Optional(CONF_BUDGET_EXEMPT_SSIDS, default=current_exempt_ssids)
+            ] = SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=ssid, label=ssid)
+                        for ssid in ssid_options
+                    ],
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+
+        return self.async_show_form(
+            step_id="wifi_budget_unknown_macs",
+            data_schema=vol.Schema(schema_fields),
         )
 
     async def async_step_device_entity_settings(
