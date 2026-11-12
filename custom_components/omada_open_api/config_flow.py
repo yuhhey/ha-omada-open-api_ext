@@ -33,6 +33,9 @@ from .const import (
     CONF_APP_SCAN_INTERVAL,
     CONF_AUTH_MODE,
     CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+    CONF_BUDGET_BLOCK_UNKNOWN_MACS,
+    CONF_BUDGET_EXEMPT_MACS,
+    CONF_BUDGET_EXEMPT_SSIDS,
     CONF_BUDGET_PERSONS,
     CONF_BUDGET_RESET_TIME,
     CONF_BUDGET_THROTTLE_DOWN_KBPS,
@@ -1633,6 +1636,7 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                 "site_entity_settings",
                 "gateway_entity_settings",
                 "wifi_budget",
+                "wifi_budget_unknown_macs",
             ],
         )
 
@@ -1843,6 +1847,84 @@ class OmadaOptionsFlowHandler(OptionsFlow):
             step_id="wifi_budget",
             data_schema=vol.Schema(schema_fields),
             errors=errors,
+        )
+
+    async def async_step_wifi_budget_unknown_macs(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the unknown-client default-deny gate for the Wi-Fi budget.
+
+        Separate from `async_step_wifi_budget` since this is a general
+        network-security gate — block any client not resolved for a
+        budgeted person — not a per-person budget setting.
+        """
+        opts = self.config_entry.options
+
+        if user_input is not None:
+            exempt_macs_raw: str = user_input.get(CONF_BUDGET_EXEMPT_MACS, "")
+            exempt_macs = [m.strip() for m in exempt_macs_raw.split(",") if m.strip()]
+            return self.async_create_entry(
+                title="",
+                data={
+                    **opts,
+                    CONF_BUDGET_BLOCK_UNKNOWN_MACS: user_input.get(
+                        CONF_BUDGET_BLOCK_UNKNOWN_MACS, False
+                    ),
+                    CONF_BUDGET_EXEMPT_MACS: exempt_macs,
+                    CONF_BUDGET_EXEMPT_SSIDS: user_input.get(
+                        CONF_BUDGET_EXEMPT_SSIDS, []
+                    ),
+                },
+            )
+
+        self._api_url = self.config_entry.data[CONF_API_URL]
+        self._omada_id = self.config_entry.data[CONF_OMADA_ID]
+        selected_site_ids: list[str] = self.config_entry.data.get(
+            CONF_SELECTED_SITES, []
+        )
+
+        all_clients: list[dict[str, Any]] = []
+        try:
+            await self._ensure_fusion_auth()
+            if self._fusion_csrf_token is None and self._live_auth is None:
+                self._access_token = self.config_entry.data[CONF_ACCESS_TOKEN]
+            for site_id in selected_site_ids:
+                all_clients.extend(await self._get_clients(site_id))
+        except Exception:
+            _LOGGER.exception("Failed to fetch clients for exempt-SSID extraction")
+
+        current_exempt_ssids: list[str] = opts.get(CONF_BUDGET_EXEMPT_SSIDS, [])
+        ssid_options = sorted(
+            set(extract_ssids_from_clients(all_clients)) | set(current_exempt_ssids)
+        )
+
+        schema_fields: dict[Any, Any] = {
+            vol.Required(
+                CONF_BUDGET_BLOCK_UNKNOWN_MACS,
+                default=opts.get(CONF_BUDGET_BLOCK_UNKNOWN_MACS, False),
+            ): bool,
+            vol.Optional(
+                CONF_BUDGET_EXEMPT_MACS,
+                default=", ".join(opts.get(CONF_BUDGET_EXEMPT_MACS, [])),
+            ): str,
+        }
+        if ssid_options:
+            schema_fields[
+                vol.Optional(CONF_BUDGET_EXEMPT_SSIDS, default=current_exempt_ssids)
+            ] = SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=ssid, label=ssid)
+                        for ssid in ssid_options
+                    ],
+                    multiple=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                )
+            )
+
+        return self.async_show_form(
+            step_id="wifi_budget_unknown_macs",
+            data_schema=vol.Schema(schema_fields),
         )
 
     async def async_step_device_entity_settings(

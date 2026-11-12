@@ -10,6 +10,9 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.omada_open_api.const import (
     CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+    CONF_BUDGET_BLOCK_UNKNOWN_MACS,
+    CONF_BUDGET_EXEMPT_MACS,
+    CONF_BUDGET_EXEMPT_SSIDS,
     CONF_BUDGET_PERSONS,
     CONF_BUDGET_RESET_TIME,
     CONF_BUDGET_THROTTLE_DOWN_KBPS,
@@ -162,3 +165,90 @@ async def test_wifi_budget_rejects_invalid_reset_time(hass: HomeAssistant) -> No
     assert result["type"] == FlowResultType.FORM
     assert result["errors"]["base"] == "invalid_reset_time"
     assert CONF_BUDGET_PERSONS not in entry.options
+
+
+async def test_wifi_budget_unknown_macs_shows_live_ssids(hass: HomeAssistant) -> None:
+    """The unknown-devices step offers SSIDs extracted from the live client list."""
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    with patch(
+        "custom_components.omada_open_api.config_flow.OmadaOptionsFlowHandler"
+        "._get_clients",
+        return_value=[
+            {"mac": "AA-BB-CC-DD-EE-01", "wireless": True, "ssid": "Guest"},
+        ],
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi_budget_unknown_macs"}
+        )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "wifi_budget_unknown_macs"
+    schema_keys = [str(k) for k in result["data_schema"].schema]
+    assert CONF_BUDGET_EXEMPT_SSIDS in schema_keys
+
+
+async def test_wifi_budget_unknown_macs_saves_parsed_exempt_macs(
+    hass: HomeAssistant,
+) -> None:
+    """Comma-separated exempt MACs are saved as a list; SSIDs as submitted."""
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    with patch(
+        "custom_components.omada_open_api.config_flow.OmadaOptionsFlowHandler"
+        "._get_clients",
+        return_value=[{"mac": "AA-BB-CC-DD-EE-01", "wireless": True, "ssid": "Guest"}],
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi_budget_unknown_macs"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_BUDGET_BLOCK_UNKNOWN_MACS: True,
+                CONF_BUDGET_EXEMPT_MACS: " AA-BB-CC-DD-EE-10 , AA-BB-CC-DD-EE-11 ",
+                CONF_BUDGET_EXEMPT_SSIDS: ["Guest"],
+            },
+        )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_BUDGET_BLOCK_UNKNOWN_MACS] is True
+    assert entry.options[CONF_BUDGET_EXEMPT_MACS] == [
+        "AA-BB-CC-DD-EE-10",
+        "AA-BB-CC-DD-EE-11",
+    ]
+    assert entry.options[CONF_BUDGET_EXEMPT_SSIDS] == ["Guest"]
+
+
+async def test_wifi_budget_unknown_macs_tolerates_fetch_failure(
+    hass: HomeAssistant,
+) -> None:
+    """A client-fetch failure still shows the form, with no SSID options."""
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    with patch(
+        "custom_components.omada_open_api.config_flow.OmadaOptionsFlowHandler"
+        "._get_clients",
+        side_effect=TimeoutError,
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi_budget_unknown_macs"}
+        )
+
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "wifi_budget_unknown_macs"

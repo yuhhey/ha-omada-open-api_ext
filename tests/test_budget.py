@@ -14,6 +14,7 @@ from custom_components.omada_open_api.budget import (
     compute_action,
     compute_kb_per_minute,
     is_exceeded,
+    is_unknown_client,
     refill,
     remaining_seconds,
     resolve_person_macs,
@@ -247,3 +248,38 @@ def test_compute_kb_per_minute_counter_rollback_reads_as_zero() -> None:
     rate = compute_kb_per_minute(1024 * 1000, start, 1024 * 10, end)
 
     assert rate == 0.0
+
+
+def test_is_unknown_client_true_for_an_unlisted_mac() -> None:
+    """A MAC that is neither a known person's nor exempt is unknown."""
+    assert is_unknown_client(
+        "AA", "SomeSSID", known_macs=set(), exempt_macs=set(), exempt_ssids=set()
+    )
+
+
+def test_is_unknown_client_false_when_known() -> None:
+    """A MAC resolved for a budgeted person is never unknown."""
+    assert not is_unknown_client(
+        "AA", None, known_macs={"AA"}, exempt_macs=set(), exempt_ssids=set()
+    )
+
+
+def test_is_unknown_client_false_when_exempt_mac() -> None:
+    """An exempt infrastructure MAC is never unknown."""
+    assert not is_unknown_client(
+        "AA", None, known_macs=set(), exempt_macs={"AA"}, exempt_ssids=set()
+    )
+
+
+def test_is_unknown_client_false_on_exempt_ssid() -> None:
+    """Any client on an exempt SSID (e.g. guest) is never unknown, whatever its MAC."""
+    assert not is_unknown_client(
+        "AA", "Guest", known_macs=set(), exempt_macs=set(), exempt_ssids={"Guest"}
+    )
+
+
+def test_is_unknown_client_wired_client_ignores_empty_ssid() -> None:
+    """A wired client (no SSID) is judged on its MAC alone, never SSID-exempted."""
+    assert is_unknown_client(
+        "AA", None, known_macs=set(), exempt_macs=set(), exempt_ssids={"Guest"}
+    )

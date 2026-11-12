@@ -42,6 +42,7 @@ def _make_client_coordinator(
     coord.api_client.unblock_client = AsyncMock()
     coord.api_client.set_client_rate_limit = AsyncMock()
     coord.api_client.clear_client_rate_limit = AsyncMock()
+    coord.api_client.get_clients = AsyncMock(return_value={"data": [], "totalRows": 0})
     return coord
 
 
@@ -286,3 +287,83 @@ async def test_budget_coordinator_action_none_unblocks_hard_block_lifted(
     client_coordinator.api_client.unblock_client.assert_awaited_once_with(
         "site-1", CLIENT_MAC
     )
+
+
+UNKNOWN_MAC = "FF:FF:FF:FF:FF:FF"
+
+
+async def test_unknown_macs_gate_blocks_an_unresolved_client(
+    hass: HomeAssistant,
+) -> None:
+    """block_unknown_macs blocks a client not resolved for any budgeted person."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.api_client.get_clients = AsyncMock(
+        return_value={"data": [{"mac": UNKNOWN_MAC, "blocked": False}], "totalRows": 1}
+    )
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.block_unknown_macs = True
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.block_client.assert_any_call("site-1", UNKNOWN_MAC)
+
+
+async def test_unknown_macs_gate_leaves_exempt_mac_alone(hass: HomeAssistant) -> None:
+    """An exempt MAC is never touched by the unknown-devices gate."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.api_client.get_clients = AsyncMock(
+        return_value={"data": [{"mac": UNKNOWN_MAC, "blocked": False}], "totalRows": 1}
+    )
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.block_unknown_macs = True
+    coordinator.exempt_macs = {UNKNOWN_MAC.replace(":", "").replace("-", "").upper()}
+
+    await coordinator._async_update_data()
+
+    for call in client_coordinator.api_client.block_client.await_args_list:
+        assert call.args[1] != UNKNOWN_MAC
+
+
+async def test_unknown_macs_gate_leaves_exempt_ssid_alone(hass: HomeAssistant) -> None:
+    """A client on an exempt SSID is never touched, whatever its MAC."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.api_client.get_clients = AsyncMock(
+        return_value={
+            "data": [{"mac": UNKNOWN_MAC, "ssid": "Guest", "blocked": False}],
+            "totalRows": 1,
+        }
+    )
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.block_unknown_macs = True
+    coordinator.exempt_ssids = {"Guest"}
+
+    await coordinator._async_update_data()
+
+    for call in client_coordinator.api_client.block_client.await_args_list:
+        assert call.args[1] != UNKNOWN_MAC
+
+
+async def test_unknown_macs_gate_observes_only_without_global_enforce(
+    hass: HomeAssistant,
+) -> None:
+    """With the global enforce switch off, the gate never actually blocks."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.api_client.get_clients = AsyncMock(
+        return_value={"data": [{"mac": UNKNOWN_MAC, "blocked": False}], "totalRows": 1}
+    )
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.block_unknown_macs = True
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.block_client.assert_not_awaited()
+
+
+async def test_unknown_macs_gate_disabled_by_default(hass: HomeAssistant) -> None:
+    """With block_unknown_macs off, the gate never fetches the full client list."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.get_clients.assert_not_awaited()

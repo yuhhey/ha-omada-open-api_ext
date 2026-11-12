@@ -21,11 +21,12 @@ from .budget import (
     compute_action,
     compute_kb_per_minute,
     is_exceeded,
+    is_unknown_client,
     refill,
     resolve_person_macs,
     update_budget,
 )
-from .clients import process_client
+from .clients import normalize_client_mac, process_client
 from .const import (
     BUDGET_SCAN_INTERVAL,
     DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
@@ -1581,6 +1582,9 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         throttle_down_kbps: int = DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
         throttle_up_kbps: int = DEFAULT_BUDGET_THROTTLE_UP_KBPS,
         active_kb_per_minute: float = DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+        block_unknown_macs: bool = False,
+        exempt_macs: set[str] | None = None,
+        exempt_ssids: set[str] | None = None,
         scan_interval: int = BUDGET_SCAN_INTERVAL,
     ) -> None:
         """Initialize the budget coordinator.
@@ -1597,6 +1601,12 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             throttle_up_kbps: Upload speed left once a budget is exhausted.
             active_kb_per_minute: Traffic rate above which a person's device
                 counts as actively using the network, not merely connected.
+            block_unknown_macs: Default-deny gate — block every client not
+                resolved for a budgeted person and not exempt.
+            exempt_macs: MACs `block_unknown_macs` must never touch
+                (infrastructure: switches, APs, printers, a NAS).
+            exempt_ssids: SSIDs whose clients `block_unknown_macs` must never
+                touch (e.g. a guest network with ever-changing MACs).
             scan_interval: Update interval in seconds.
 
         """
@@ -1614,6 +1624,9 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self.throttle_down_kbps = throttle_down_kbps
         self.throttle_up_kbps = throttle_up_kbps
         self.active_kb_per_minute = active_kb_per_minute
+        self.block_unknown_macs = block_unknown_macs
+        self.exempt_macs = {normalize_client_mac(m) for m in (exempt_macs or set())}
+        self.exempt_ssids = exempt_ssids or set()
         self._store = store
         self.enforce = False
         self.states: dict[str, PersonBudgetState] = {
@@ -1728,12 +1741,14 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
 
         active_macs = self._compute_active_macs(now)
         result: dict[str, dict[str, Any]] = {}
+        known_macs: set[str] = set()
 
         for person_id, config in self.persons.items():
             state = self.states.get(
                 person_id, PersonBudgetState(daily_minutes=config.default_daily_minutes)
             )
             macs = self._resolve_person_macs(person_id)
+            known_macs |= macs
             active = any(mac in active_macs for mac in macs)
             state = update_budget(
                 state,
@@ -1754,8 +1769,70 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 "action": action,
             }
 
+        await self._async_enforce_unknown_macs(known_macs)
         await self._async_persist()
         return result
+
+    async def _async_fetch_all_clients(
+        self, coord: OmadaClientCoordinator
+    ) -> list[dict[str, Any]]:
+        """Fetch every client (scope=0) for `coord`'s site, across all pages."""
+        rows: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            result = await coord.api_client.get_clients(
+                coord.site_id, page=page, page_size=1000, scope=0
+            )
+            data = result.get("data") or []
+            rows.extend(data)
+            total_rows = result.get("totalRows")
+            if not data or not isinstance(total_rows, int) or len(rows) >= total_rows:
+                return rows
+            page += 1
+
+    async def _async_enforce_unknown_macs(self, known_macs: set[str]) -> None:
+        """Block every client not resolved for a person and not exempt.
+
+        A no-op unless `block_unknown_macs` is on. Checked (and reasserted
+        if undone from the Omada UI) on every tick, the same way a budget's
+        own hard block is — this is a deny *list* built from the
+        controller's own client records, not a network-level allow-list.
+        """
+        if not self.block_unknown_macs:
+            return
+        normalized_known = {normalize_client_mac(m) for m in known_macs}
+        for coord in self.client_coordinators:
+            try:
+                all_clients = await self._async_fetch_all_clients(coord)
+            except OmadaApiError:
+                _LOGGER.warning(
+                    "Failed to fetch client snapshot for the unknown-MAC gate"
+                )
+                continue
+            for client in all_clients:
+                raw_mac = client.get("mac")
+                if not raw_mac:
+                    continue
+                mac = normalize_client_mac(raw_mac)
+                if not is_unknown_client(
+                    mac,
+                    client.get("ssid"),
+                    known_macs=normalized_known,
+                    exempt_macs=self.exempt_macs,
+                    exempt_ssids=self.exempt_ssids,
+                ):
+                    continue
+                if client.get("blocked"):
+                    continue
+                if not self.enforce:
+                    _LOGGER.info(
+                        "Would block unknown client %s (observe mode)", raw_mac
+                    )
+                    continue
+                try:
+                    await coord.api_client.block_client(coord.site_id, raw_mac)
+                except OmadaApiError:
+                    _LOGGER.warning("Failed to block unknown client %s", raw_mac)
 
     async def _async_enforce_action(
         self,

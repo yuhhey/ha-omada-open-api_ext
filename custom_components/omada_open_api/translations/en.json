@@ -166,7 +166,8 @@
                     "client_entity_settings": "Client Entity Settings",
                     "site_entity_settings": "Site Entity Settings",
                     "gateway_entity_settings": "Gateway Entity Settings",
-                    "wifi_budget": "Wi-Fi Budget"
+                    "wifi_budget": "Wi-Fi Budget",
+                    "wifi_budget_unknown_macs": "Wi-Fi Budget: Unknown Devices"
                 }
             },
             "client_selection": {
@@ -257,6 +258,19 @@
                     "budget_throttle_down_kbps": "Download speed left to a person once their daily budget is exceeded and enforcement is on.",
                     "budget_throttle_up_kbps": "Upload speed left to a person once their daily budget is exceeded and enforcement is on.",
                     "budget_active_kb_per_minute": "Traffic rate above which a device counts as actively in use, not merely connected. Calibrate by comparing idle overnight traffic against real use."
+                }
+            },
+            "wifi_budget_unknown_macs": {
+                "title": "Wi-Fi Budget: Unknown Devices",
+                "description": "A general network-security gate, separate from any one person's budget: block every client the controller sees that is not resolved for a budgeted person and not exempt. Checked (and reasserted if undone from the Omada UI) on every tick, in observe mode it only logs what it would block.\n\nTurn this on only after every budgeted device has joined the network at least once — the controller must already know a MAC to tell it apart from an unknown one.\n\nInfrastructure (switches, APs, printers, a NAS) goes under exempt MACs. A guest network with ever-changing MACs is better handled with an exempt SSID instead — any client on a listed SSID is left alone, whatever its MAC.",
+                "data": {
+                    "budget_block_unknown_macs": "Block unknown devices",
+                    "budget_exempt_macs": "Exempt MACs (comma-separated)",
+                    "budget_exempt_ssids": "Exempt SSIDs"
+                },
+                "data_description": {
+                    "budget_exempt_macs": "Infrastructure that must never be budgeted or blocked, e.g. AA-BB-CC-DD-EE-10, AA-BB-CC-DD-EE-11.",
+                    "budget_exempt_ssids": "Any client connected to one of these SSIDs is never blocked by this gate, whatever its MAC."
                 }
             }
         },

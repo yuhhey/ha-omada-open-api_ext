@@ -200,3 +200,27 @@ def compute_kb_per_minute(
     if delta < 0:
         return 0.0
     return (delta / 1024) / (elapsed / 60)
+
+
+def is_unknown_client(
+    mac: str,
+    ssid: str | None,
+    *,
+    known_macs: set[str],
+    exempt_macs: set[str],
+    exempt_ssids: set[str],
+) -> bool:
+    """Return whether `block_unknown_macs` should treat this client as unlisted.
+
+    `mac` and the sets must already be normalized the same way (this
+    function does no normalization itself, so comparisons stay exact
+    regardless of how the caller chooses to normalize). A client is unknown
+    unless it's one of `known_macs` (resolved for a budgeted person) or
+    `exempt_macs` (infrastructure that should never be budgeted or blocked),
+    or its SSID is in `exempt_ssids` (e.g. a guest network).
+    """
+    if mac in known_macs or mac in exempt_macs:
+        return False
+    if ssid and ssid in exempt_ssids:
+        return False
+    return True
