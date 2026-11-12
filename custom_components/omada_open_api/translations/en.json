@@ -251,13 +251,15 @@
                     "budget_reset_time": "Daily reset time (HH:MM, local time)",
                     "budget_throttle_down_kbps": "Throttled download speed (KB/s)",
                     "budget_throttle_up_kbps": "Throttled upload speed (KB/s)",
-                    "budget_active_kb_per_minute": "Active-use threshold (KB/minute)"
+                    "budget_active_kb_per_minute": "Active-use threshold (KB/minute)",
+                    "budget_usage_log": "Log usage for calibration"
                 },
                 "data_description": {
                     "budget_reset_time": "Each person's accumulated usage returns to zero at this time every day.",
                     "budget_throttle_down_kbps": "Download speed left to a person once their daily budget is exceeded and enforcement is on.",
                     "budget_throttle_up_kbps": "Upload speed left to a person once their daily budget is exceeded and enforcement is on.",
-                    "budget_active_kb_per_minute": "Traffic rate above which a device counts as actively in use, not merely connected. Calibrate by comparing idle overnight traffic against real use."
+                    "budget_active_kb_per_minute": "Traffic rate above which a device counts as actively in use, not merely connected. Calibrate by comparing idle overnight traffic against real use.",
+                    "budget_usage_log": "Appends one row per person, per update, to wifi_budget_usage.csv in this Home Assistant instance's config directory — compare idle-overnight KB/minute against real use to calibrate the active-use threshold."
                 }
             },
             "wifi_budget_unknown_macs": {

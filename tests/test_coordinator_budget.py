@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +13,7 @@ from custom_components.omada_open_api.budget import (
     PersonBudgetConfig,
     PersonBudgetState,
 )
+from custom_components.omada_open_api.const import DOMAIN
 from custom_components.omada_open_api.coordinator import OmadaBudgetCoordinator
 
 if TYPE_CHECKING:
@@ -367,3 +369,40 @@ async def test_unknown_macs_gate_disabled_by_default(hass: HomeAssistant) -> Non
     await coordinator._async_update_data()
 
     client_coordinator.api_client.get_clients.assert_not_awaited()
+
+
+async def test_usage_log_writes_one_row_per_person(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """With usage_log on, a tick appends a calibration row to the CSV."""
+    hass.config.config_dir = str(tmp_path)
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.usage_log = True
+
+    await coordinator._async_update_data()
+
+    rows = _read_usage_log_rows(hass)
+    assert rows[0].startswith("timestamp,person,")
+    assert len(rows) == 2  # header + one row for the one configured person
+
+
+async def test_usage_log_off_by_default_writes_nothing(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """With usage_log off (the default), no CSV file is created."""
+    hass.config.config_dir = str(tmp_path)
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+
+    await coordinator._async_update_data()
+
+    assert _read_usage_log_rows(hass) == []
+
+
+def _read_usage_log_rows(hass: HomeAssistant) -> list[str]:
+    """Return the usage-log CSV's lines, or [] if it doesn't exist yet."""
+    log_path = Path(hass.config.path(DOMAIN, "wifi_budget_usage.csv"))
+    if not log_path.exists():
+        return []
+    return log_path.read_text(encoding="utf-8").splitlines()

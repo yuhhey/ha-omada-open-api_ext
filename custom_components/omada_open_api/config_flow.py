@@ -40,6 +40,7 @@ from .const import (
     CONF_BUDGET_RESET_TIME,
     CONF_BUDGET_THROTTLE_DOWN_KBPS,
     CONF_BUDGET_THROTTLE_UP_KBPS,
+    CONF_BUDGET_USAGE_LOG,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -1778,6 +1779,9 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                             CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
                             DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
                         ),
+                        CONF_BUDGET_USAGE_LOG: user_input.get(
+                            CONF_BUDGET_USAGE_LOG, False
+                        ),
                         CONF_BUDGET_PERSONS: {
                             person_id: {
                                 "name": eligible[person_id],
@@ -1842,6 +1846,12 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                 ),
             )
         ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_USAGE_LOG,
+                default=opts.get(CONF_BUDGET_USAGE_LOG, False),
+            )
+        ] = bool
 
         return self.async_show_form(
             step_id="wifi_budget",

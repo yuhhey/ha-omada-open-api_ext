@@ -42,6 +42,7 @@ from .const import (
     CONF_BUDGET_RESET_TIME,
     CONF_BUDGET_THROTTLE_DOWN_KBPS,
     CONF_BUDGET_THROTTLE_UP_KBPS,
+    CONF_BUDGET_USAGE_LOG,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -670,6 +671,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
             block_unknown_macs=entry.options.get(CONF_BUDGET_BLOCK_UNKNOWN_MACS, False),
             exempt_macs=set(entry.options.get(CONF_BUDGET_EXEMPT_MACS, [])),
             exempt_ssids=set(entry.options.get(CONF_BUDGET_EXEMPT_SSIDS, [])),
+            usage_log=entry.options.get(CONF_BUDGET_USAGE_LOG, False),
         )
         await budget_coordinator.async_load()
         await budget_coordinator.async_config_entry_first_refresh()

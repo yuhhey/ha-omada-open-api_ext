@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import dataclasses
 import datetime as dt
 from datetime import timedelta
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -1560,6 +1562,30 @@ class OmadaThreatHeatmapCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
 
+_USAGE_LOG_FIELDNAMES = [
+    "timestamp",
+    "person",
+    "kb_per_minute",
+    "active",
+    "accumulated_minutes",
+    "exceeded",
+]
+
+
+def _append_usage_rows(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Append `rows` to the usage-log CSV at `path`, writing a header if new.
+
+    Runs in the executor (blocking file I/O) — never call from the event loop.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not path.exists()
+    with path.open("a", newline="", encoding="utf-8") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=_USAGE_LOG_FIELDNAMES)
+        if is_new:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
 class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     """Coordinator enforcing per-person daily Wi-Fi time budgets.
 
@@ -1585,6 +1611,7 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         block_unknown_macs: bool = False,
         exempt_macs: set[str] | None = None,
         exempt_ssids: set[str] | None = None,
+        usage_log: bool = False,
         scan_interval: int = BUDGET_SCAN_INTERVAL,
     ) -> None:
         """Initialize the budget coordinator.
@@ -1607,6 +1634,8 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 (infrastructure: switches, APs, printers, a NAS).
             exempt_ssids: SSIDs whose clients `block_unknown_macs` must never
                 touch (e.g. a guest network with ever-changing MACs).
+            usage_log: Append one calibration row per person, per tick, to
+                `wifi_budget_usage.csv` under this HA instance's config dir.
             scan_interval: Update interval in seconds.
 
         """
@@ -1627,6 +1656,7 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self.block_unknown_macs = block_unknown_macs
         self.exempt_macs = {normalize_client_mac(m) for m in (exempt_macs or set())}
         self.exempt_ssids = exempt_ssids or set()
+        self.usage_log = usage_log
         self._store = store
         self.enforce = False
         self.states: dict[str, PersonBudgetState] = {
@@ -1704,15 +1734,13 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         """Return this integration's client MACs linked to a person."""
         return resolve_person_macs(self.hass, person_entity_id)
 
-    def _compute_active_macs(self, now: dt.datetime) -> set[str]:
-        """Return every MAC whose traffic rate meets the active threshold.
+    def _compute_mac_rates(self, now: dt.datetime) -> dict[str, float]:
+        """Return each MAC's current KB/minute traffic rate.
 
-        A device merely connected but idle doesn't count — only one whose
-        cumulative traffic has grown fast enough since the last poll. The
-        first poll for a MAC never counts as active (no prior sample yet),
-        matching the device traffic-rate pattern used elsewhere.
+        The first poll for a MAC has no rate yet (no prior sample), matching
+        the device traffic-rate pattern used elsewhere, and is left out.
         """
-        active: set[str] = set()
+        rates: dict[str, float] = {}
         for coord in self.client_coordinators:
             for mac, client in coord.data.items():
                 total_bytes = (client.get("traffic_down") or 0) + (
@@ -1720,11 +1748,11 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 )
                 prev = self._prev_traffic.get(mac)
                 if prev is not None:
-                    rate = compute_kb_per_minute(prev[0], prev[1], total_bytes, now)
-                    if rate >= self.active_kb_per_minute:
-                        active.add(mac)
+                    rates[mac] = compute_kb_per_minute(
+                        prev[0], prev[1], total_bytes, now
+                    )
                 self._prev_traffic[mac] = (total_bytes, now)
-        return active
+        return rates
 
     def _find_coordinator_for_mac(self, mac: str) -> OmadaClientCoordinator | None:
         """Return the client coordinator tracking `mac`, if any."""
@@ -1739,9 +1767,10 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         elapsed = (now - self._last_tick).total_seconds() if self._last_tick else 0.0
         self._last_tick = now
 
-        active_macs = self._compute_active_macs(now)
+        mac_rates = self._compute_mac_rates(now)
         result: dict[str, dict[str, Any]] = {}
         known_macs: set[str] = set()
+        usage_rows: list[dict[str, Any]] = []
 
         for person_id, config in self.persons.items():
             state = self.states.get(
@@ -1749,7 +1778,8 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             )
             macs = self._resolve_person_macs(person_id)
             known_macs |= macs
-            active = any(mac in active_macs for mac in macs)
+            person_rate = max((mac_rates.get(mac, 0.0) for mac in macs), default=0.0)
+            active = person_rate >= self.active_kb_per_minute
             state = update_budget(
                 state,
                 active=active,
@@ -1768,10 +1798,36 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 "exceeded": exceeded,
                 "action": action,
             }
+            usage_rows.append(
+                {
+                    "timestamp": now.isoformat(),
+                    "person": config.name,
+                    "kb_per_minute": round(person_rate, 2),
+                    "active": active,
+                    "accumulated_minutes": round(state.accumulated_seconds / 60, 2),
+                    "exceeded": exceeded,
+                }
+            )
 
         await self._async_enforce_unknown_macs(known_macs)
+        await self._async_log_usage(usage_rows)
         await self._async_persist()
         return result
+
+    async def _async_log_usage(self, rows: list[dict[str, Any]]) -> None:
+        """Append one calibration row per person to `wifi_budget_usage.csv`.
+
+        A no-op unless `usage_log` is on. Lets a user compare a person's
+        idle-overnight KB/minute rate against real use to calibrate
+        `active_kb_per_minute`, mirroring the standalone app's usage.csv.
+        """
+        if not self.usage_log or not rows:
+            return
+        log_path = Path(self.hass.config.path(DOMAIN, "wifi_budget_usage.csv"))
+        try:
+            await self.hass.async_add_executor_job(_append_usage_rows, log_path, rows)
+        except OSError:
+            _LOGGER.warning("Failed to write Wi-Fi budget usage log to %s", log_path)
 
     async def _async_fetch_all_clients(
         self, coord: OmadaClientCoordinator
