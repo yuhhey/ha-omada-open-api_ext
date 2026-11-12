@@ -75,7 +75,7 @@ Not every feature works on every setup — some need specific hardware:
 | Site-wide SSID/LED controls and WLAN optimization | Switch, Button, Binary Sensor | Any site (controls need write access) |
 | Threat heatmap (rolling hourly/daily/weekly/monthly) | Sensor | Controller with the Omada Threat Management API — not on the free cloud tier (see below); can be disabled in Options |
 | Client sensors, presence, block/unblock, reconnect | Sensor, Binary Sensor, Device Tracker, Switch, Button | Selected client (RSSI/SNR/power-save are wireless-only; block/unblock and reconnect need write access) |
-| Per-person daily Wi-Fi time budget, with automatic blocking once exhausted | Sensor, Binary Sensor, Switch | A Home Assistant `person` linked to at least one tracked client's device tracker; blocking needs write access |
+| Per-person daily Wi-Fi time budget — throttle on exceeded, manual hard-block, top-ups, unknown-device gate | Sensor, Binary Sensor, Number, Switch, Button | A Home Assistant `person` linked to at least one tracked client's device tracker; enforcement needs write access |
 
 > **World heatmap card:** Threat heatmap sensors feed the companion [`ha-world-heatmap-card`](https://github.com/bullitt186/ha-world-heatmap-card), a generic Lovelace card for any sensor exposing this attribute shape. This integration is backend-only — install the card separately to visualize the data.
 
@@ -297,9 +297,18 @@ One set of four per selected site. State is the raw threat count for a rolling w
 |---|---|---|
 | Sensor | `sensor.kid_wifi_budget_remaining` | Minutes left in today's budget |
 | Binary Sensor | `binary_sensor.kid_wifi_budget_exceeded` | On once today's budget is used up |
-| Switch | `switch.wifi_budget_enforcement` | One per config entry: actually block clients once exceeded, instead of only observing |
+| Number | `number.kid_wifi_budget_daily_minutes` | Live-editable daily budget — overrides the options-flow-seeded value from then on |
+| Switch | `switch.kid_wifi_budget_hard_block` | Manual, budget-independent full block (e.g. bedtime) |
+| Switch | `switch.kid_wifi_budget_override` | Counts usage without ever enforcing this person's budget |
+| Button | `button.kid_wifi_budget_add_15_min`, `button.kid_wifi_budget_add_30_min` | Give back 15 or 30 minutes today |
+| Button | `button.kid_wifi_budget_refill` | Reset today's usage to zero |
+| Switch | `switch.wifi_budget_enforcement` | One per config entry: actually enforce (throttle/block) instead of only observing |
 
-Set up under **Options → Wi-Fi Budget**; see [Options](#options) below. A person accrues budget minutes while any one of their linked clients is active (per the Omada controller's own `active` flag), not merely connected-but-idle.
+Set up under **Options → Wi-Fi Budget**; see [Options](#options) below. A person accrues budget minutes while any one of their linked clients' traffic rate is above the active threshold, not merely connected-but-idle.
+
+An exceeded budget **throttles** a person's clients (messages/notifications still get through), not a full block. A full block is reserved for the manual hard-block switch above, independent of the budget. Both need the **Wi-Fi budget enforcement** switch on; while it's off, every sensor still updates but nothing is actually throttled or blocked.
+
+A general, budget-independent default-deny gate is also available: see **Options → Wi-Fi Budget: Unknown Devices** to block every client not resolved for a budgeted person and not exempt (by MAC or by SSID, e.g. a guest network).
 
 ---
 
@@ -499,18 +508,34 @@ from being created.
 | Parameter | Default | Description |
 |---|---|---|
 | **Enable Wi-Fi budget tracking** | Disabled | Turns the feature on for this config entry. |
-| **Persons to budget** | — | Only `person` entities with at least one device tracker from this integration are offered — a person with no such tracker isn't a client this integration can budget or block. |
-| **Daily minutes** (per selected person) | 60 | 0 means tracked but unlimited. Appears once that person is selected and saved; re-open this step to adjust it. |
+| **Persons to budget** | — | Only `person` entities with at least one device tracker from this integration are offered — a person with no such tracker isn't a client this integration can budget. |
+| **Daily minutes** (per selected person) | 60 | 0 means tracked but unlimited. Appears once that person is selected and saved; re-open this step to adjust it, or use that person's `number` entity afterward — whichever changed most recently wins. |
 | **Daily reset time** | `00:00` | Local time at which every person's accumulated usage returns to zero. |
+| **Throttled download/upload speed** | 64 / 32 KB/s | Speed left to a person once their daily budget is exceeded and enforcement is on. |
+| **Active-use threshold** | 200 KB/minute | Traffic rate above which a device counts as actively in use, not merely connected. Calibrate with the usage log below. |
+| **Log usage for calibration** | Disabled | Appends one row per person, per update, to `wifi_budget_usage.csv` in this Home Assistant instance's config directory. |
 
-A person accrues budget minutes while any one of their linked clients is
-active, using the Omada controller's own `active` flag rather than merely
-"connected" — an idle-but-associated device doesn't burn the budget. Once a
-person's daily minutes run out, nothing is blocked until the **Wi-Fi budget
-enforcement** switch (one per config entry, created alongside the first
-budgeted person) is turned on — the remaining-minutes and exceeded entities
-work immediately, so budgets can be watched and tuned before anyone's actually
-blocked.
+A person accrues budget minutes while any one of their linked clients' traffic
+rate is above the active threshold — an idle-but-associated device doesn't
+burn the budget. Once a person's daily minutes run out, their clients are
+**throttled** (not blocked outright — see the per-person hard-block switch for
+that) until the **Wi-Fi budget enforcement** switch (one per config entry,
+created alongside the first budgeted person) is turned on — the
+remaining-minutes and exceeded entities work immediately, so budgets can be
+watched and tuned before anyone's actually throttled.
+
+#### Wi-Fi Budget: Unknown Devices
+
+| Parameter | Default | Description |
+|---|---|---|
+| **Block unknown devices** | Disabled | Default-deny gate: blocks every client the controller sees that isn't resolved for a budgeted person and isn't exempt. Checked on every update; in observe mode it only logs what it would block. |
+| **Exempt MACs** (comma-separated) | — | Infrastructure that must never be budgeted or blocked (switches, APs, printers, a NAS). |
+| **Exempt SSIDs** | — | Any client on one of these SSIDs is never blocked by this gate, whatever its MAC — e.g. a guest network with ever-changing MACs. |
+
+This gate is independent of any one person's budget — a general network
+security setting, not a budget one. Turn it on only after every budgeted
+device has joined the network at least once, since the controller must
+already know a MAC to tell it apart from an unknown one.
 
 Saving an option reloads the integration. Disabled VPN and WAN speed-test
 features neither create entities nor poll their optional API endpoints.
