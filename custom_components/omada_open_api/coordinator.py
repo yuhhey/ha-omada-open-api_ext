@@ -1123,6 +1123,12 @@ class OmadaWanSpeedTestCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "activePortResults": active_result.get("portSpeedResults", []),
             }
         except OmadaApiError as err:
+            if err.status_code == 404:
+                # Gateway or controller does not expose speed tests.
+                _LOGGER.debug(
+                    "WAN speed test not supported for gateway %s", self.gateway_mac
+                )
+                return {"ports": [], "portSpeedResults": [], "activePortResults": []}
             raise UpdateFailed(
                 f"Error fetching WAN speed-test result for gateway {self.gateway_mac}: {err}"
             ) from err
