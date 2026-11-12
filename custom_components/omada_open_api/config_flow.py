@@ -32,8 +32,11 @@ from .const import (
     CONF_API_URL,
     CONF_APP_SCAN_INTERVAL,
     CONF_AUTH_MODE,
+    CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
     CONF_BUDGET_PERSONS,
     CONF_BUDGET_RESET_TIME,
+    CONF_BUDGET_THROTTLE_DOWN_KBPS,
+    CONF_BUDGET_THROTTLE_UP_KBPS,
     CONF_CLIENT_ID,
     CONF_CLIENT_SCAN_INTERVAL,
     CONF_CLIENT_SECRET,
@@ -66,7 +69,10 @@ from .const import (
     CONTROLLER_TYPE_FUSION,
     CONTROLLER_TYPE_LOCAL,
     DEFAULT_APP_SCAN_INTERVAL,
+    DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
     DEFAULT_BUDGET_RESET_TIME,
+    DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+    DEFAULT_BUDGET_THROTTLE_UP_KBPS,
     DEFAULT_CLIENT_SCAN_INTERVAL,
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_DISCONNECT_TIMEOUT,
@@ -1756,6 +1762,18 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                             CONF_ENABLE_WIFI_BUDGET, False
                         ),
                         CONF_BUDGET_RESET_TIME: reset_time,
+                        CONF_BUDGET_THROTTLE_DOWN_KBPS: user_input.get(
+                            CONF_BUDGET_THROTTLE_DOWN_KBPS,
+                            DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+                        ),
+                        CONF_BUDGET_THROTTLE_UP_KBPS: user_input.get(
+                            CONF_BUDGET_THROTTLE_UP_KBPS,
+                            DEFAULT_BUDGET_THROTTLE_UP_KBPS,
+                        ),
+                        CONF_BUDGET_ACTIVE_KB_PER_MINUTE: user_input.get(
+                            CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+                            DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+                        ),
                         CONF_BUDGET_PERSONS: {
                             person_id: {
                                 "name": eligible[person_id],
@@ -1795,6 +1813,31 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                 default=opts.get(CONF_BUDGET_RESET_TIME, DEFAULT_BUDGET_RESET_TIME),
             )
         ] = str
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_THROTTLE_DOWN_KBPS,
+                default=opts.get(
+                    CONF_BUDGET_THROTTLE_DOWN_KBPS, DEFAULT_BUDGET_THROTTLE_DOWN_KBPS
+                ),
+            )
+        ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_THROTTLE_UP_KBPS,
+                default=opts.get(
+                    CONF_BUDGET_THROTTLE_UP_KBPS, DEFAULT_BUDGET_THROTTLE_UP_KBPS
+                ),
+            )
+        ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
+        schema_fields[
+            vol.Required(
+                CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+                default=opts.get(
+                    CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
+                    DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
+                ),
+            )
+        ] = vol.All(vol.Coerce(int), vol.Range(min=1, max=1_000_000))
 
         return self.async_show_form(
             step_id="wifi_budget",

@@ -9,9 +9,14 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.omada_open_api.const import (
+    CONF_BUDGET_ACTIVE_KB_PER_MINUTE,
     CONF_BUDGET_PERSONS,
     CONF_BUDGET_RESET_TIME,
+    CONF_BUDGET_THROTTLE_DOWN_KBPS,
+    CONF_BUDGET_THROTTLE_UP_KBPS,
     CONF_ENABLE_WIFI_BUDGET,
+    DEFAULT_BUDGET_THROTTLE_DOWN_KBPS,
+    DEFAULT_BUDGET_THROTTLE_UP_KBPS,
     DOMAIN,
 )
 
@@ -92,6 +97,44 @@ async def test_wifi_budget_saves_selected_person_with_default_minutes(
         "name": "Kid",
         "daily_minutes": 60,
     }
+    # Throttle/activity fields default when not explicitly submitted.
+    assert entry.options[CONF_BUDGET_THROTTLE_DOWN_KBPS] == (
+        DEFAULT_BUDGET_THROTTLE_DOWN_KBPS
+    )
+    assert (
+        entry.options[CONF_BUDGET_THROTTLE_UP_KBPS] == DEFAULT_BUDGET_THROTTLE_UP_KBPS
+    )
+
+
+async def test_wifi_budget_saves_custom_throttle_values(hass: HomeAssistant) -> None:
+    """Explicit throttle/active-threshold values are saved as submitted."""
+    _register_eligible_person(hass)
+    entry = _create_config_entry(hass)
+
+    with patch("custom_components.omada_open_api.async_setup_entry", return_value=True):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "wifi_budget"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_ENABLE_WIFI_BUDGET: True,
+                CONF_BUDGET_PERSONS: ["person.kid"],
+                CONF_BUDGET_RESET_TIME: "04:00",
+                CONF_BUDGET_THROTTLE_DOWN_KBPS: 128,
+                CONF_BUDGET_THROTTLE_UP_KBPS: 64,
+                CONF_BUDGET_ACTIVE_KB_PER_MINUTE: 300,
+            },
+        )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_BUDGET_THROTTLE_DOWN_KBPS] == 128
+    assert entry.options[CONF_BUDGET_THROTTLE_UP_KBPS] == 64
+    assert entry.options[CONF_BUDGET_ACTIVE_KB_PER_MINUTE] == 300
 
 
 async def test_wifi_budget_rejects_invalid_reset_time(hass: HomeAssistant) -> None:

@@ -243,14 +243,20 @@
             },
             "wifi_budget": {
                 "title": "Wi-Fi Budget",
-                "description": "Set a daily Wi-Fi time budget per Home Assistant `person`, built on this integration's own client device trackers — no separate MAC-to-person mapping needed. Only persons with at least one such tracker are listed.\n\nA person's \"active\" minutes accrue while any one of their tracked devices is active. Set a person's minutes to 0 to track them without a limit.\n\nEnforcement starts disabled (observe-only): a separate switch entity per entry turns on actually blocking a person's clients once their budget is used up, so budgets can be dialed in safely first.\n\nAfter selecting new persons here and saving, revisit this step to set their daily minutes (defaults to 60 until then).",
+                "description": "Set a daily Wi-Fi time budget per Home Assistant `person`, built on this integration's own client device trackers — no separate MAC-to-person mapping needed. Only persons with at least one such tracker are listed.\n\nA person's minutes accrue only while their traffic rate is above the active threshold below — merely connected and idle doesn't count. Set a person's minutes to 0 to track them without a limit.\n\nAn exceeded budget throttles (messages/notifications still get through), not a full block — use the person's own hard-block switch for that (e.g. bedtime). Enforcement starts disabled (observe-only): a separate switch entity per entry turns on actually throttling, so budgets can be dialed in safely first.\n\nAfter selecting new persons here and saving, revisit this step to set their daily minutes (defaults to 60 until then).",
                 "data": {
                     "enable_wifi_budget": "Enable Wi-Fi budget tracking",
                     "budget_persons": "Persons to budget",
-                    "budget_reset_time": "Daily reset time (HH:MM, local time)"
+                    "budget_reset_time": "Daily reset time (HH:MM, local time)",
+                    "budget_throttle_down_kbps": "Throttled download speed (KB/s)",
+                    "budget_throttle_up_kbps": "Throttled upload speed (KB/s)",
+                    "budget_active_kb_per_minute": "Active-use threshold (KB/minute)"
                 },
                 "data_description": {
-                    "budget_reset_time": "Each person's accumulated usage returns to zero at this time every day."
+                    "budget_reset_time": "Each person's accumulated usage returns to zero at this time every day.",
+                    "budget_throttle_down_kbps": "Download speed left to a person once their daily budget is exceeded and enforcement is on.",
+                    "budget_throttle_up_kbps": "Upload speed left to a person once their daily budget is exceeded and enforcement is on.",
+                    "budget_active_kb_per_minute": "Traffic rate above which a device counts as actively in use, not merely connected. Calibrate by comparing idle overnight traffic against real use."
                 }
             }
         },
