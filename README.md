@@ -306,7 +306,7 @@ One set of four per selected site. State is the raw threat count for a rolling w
 
 Set up under **Options → Wi-Fi Budget**; see [Options](#options) below. A person accrues budget minutes while any one of their linked clients' traffic rate is above the active threshold, not merely connected-but-idle.
 
-An exceeded budget **throttles** a person's clients (messages/notifications still get through), not a full block. A full block is reserved for the manual hard-block switch above, independent of the budget. Both need the **Wi-Fi budget enforcement** switch on; while it's off, every sensor still updates but nothing is actually throttled or blocked.
+An exceeded budget **throttles** a person's clients (messages/notifications still get through), not a full block. A full block is reserved for the manual hard-block switch above, independent of the budget. Both need the **Wi-Fi budget enforcement** switch on; while it's off, every sensor still updates but nothing is actually throttled or blocked. Turning it off doesn't lift a throttle or block already in effect, either: observe mode leaves every client exactly as it is, so it never undoes a restriction applied by something else. Lift a leftover one with the `clear_client_rate_limit` / `unblock_client` actions.
 
 A general, budget-independent default-deny gate is also available: see **Options → Wi-Fi Budget: Unknown Devices** to block every client not resolved for a budgeted person and not exempt (by MAC or by SSID, e.g. a guest network).
 

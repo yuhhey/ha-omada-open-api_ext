@@ -63,3 +63,24 @@ async def test_clear_client_rate_limit_disables_both_directions() -> None:
             },
         },
     )
+
+
+@pytest.mark.asyncio
+async def test_get_client_detail_returns_v1_client_detail() -> None:
+    """The per-client detail is read from v1, the only source of rateLimit."""
+    client = OmadaApiClient.__new__(OmadaApiClient)
+    client._api_url = "https://controller.local"
+    client._omada_id = "controller-id"
+    detail = {"mac": "11-22-33-44-55-AA", "rateLimit": {"enable": True}}
+    client._authenticated_request = AsyncMock(
+        return_value={"errorCode": 0, "result": detail}
+    )
+
+    result = await client.get_client_detail("site-id", "11-22-33-44-55-AA")
+
+    assert result == detail
+    client._authenticated_request.assert_awaited_once_with(
+        "get",
+        "https://controller.local/openapi/v1/controller-id/sites/site-id/"
+        "clients/11-22-33-44-55-AA",
+    )
