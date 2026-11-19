@@ -28,7 +28,7 @@ from .budget import (
     resolve_person_macs,
     update_budget,
 )
-from .clients import normalize_client_mac, process_client
+from .clients import is_rate_limited, normalize_client_mac, process_client
 from .const import (
     BUDGET_SCAN_INTERVAL,
     DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE,
@@ -1797,7 +1797,10 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             action = compute_action(
                 state, exceeded=exceeded, global_enforce=self.enforce
             )
-            await self._async_enforce_action(config, macs, action)
+            if self.enforce:
+                # Observe-only touches no client at all, so it never lifts a
+                # block or throttle someone else applied.
+                await self._async_enforce_action(config, macs, action)
             self.states[person_id] = state
             result[person_id] = {
                 "accumulated_seconds": state.accumulated_seconds,
@@ -1908,6 +1911,10 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         to skip a call that's already in effect, and to lift whichever one
         doesn't belong to the current action (e.g. unblock before throttling
         a client a hard_block had previously blocked).
+
+        The rate-limit state comes from the per-client detail, since the
+        client list never reports it. An unreadable detail is treated as
+        unknown, so the (idempotent) rate-limit call is sent either way.
         """
         for mac in macs:
             coord = self._find_coordinator_for_mac(mac)
@@ -1915,7 +1922,11 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 continue
             client = coord.data.get(mac, {})
             is_blocked = bool(client.get("blocked"))
-            is_rate_limited = bool(client.get("rate_limited"))
+            rate_limited = (
+                None
+                if action is EnforcementAction.BLOCK
+                else await self._async_read_rate_limited(coord, mac)
+            )
             try:
                 if action is EnforcementAction.BLOCK:
                     if not is_blocked:
@@ -1923,7 +1934,7 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 elif action is EnforcementAction.THROTTLE:
                     if is_blocked:
                         await coord.api_client.unblock_client(coord.site_id, mac)
-                    if not is_rate_limited:
+                    if rate_limited is not True:
                         await coord.api_client.set_client_rate_limit(
                             coord.site_id,
                             mac,
@@ -1933,7 +1944,7 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                 else:
                     if is_blocked:
                         await coord.api_client.unblock_client(coord.site_id, mac)
-                    if is_rate_limited:
+                    if rate_limited is not False:
                         await coord.api_client.clear_client_rate_limit(
                             coord.site_id, mac
                         )
@@ -1944,6 +1955,17 @@ class OmadaBudgetCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     mac,
                     config.name,
                 )
+
+    async def _async_read_rate_limited(
+        self, coord: OmadaClientCoordinator, mac: str
+    ) -> bool | None:
+        """Return whether `mac` is rate-limited, or None if it can't be read."""
+        try:
+            detail = await coord.api_client.get_client_detail(coord.site_id, mac)
+        except OmadaApiError:
+            _LOGGER.debug("Rate-limit state of %s unavailable", mac)
+            return None
+        return is_rate_limited(detail)
 
     async def _async_persist(self) -> None:
         """Save every person's full state and the enforce toggle to storage."""

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.util import dt as dt_util
 
+from custom_components.omada_open_api.api import OmadaApiError
 from custom_components.omada_open_api.budget import (
     PersonBudgetConfig,
     PersonBudgetState,
@@ -36,14 +37,29 @@ def _today_as_last_reset() -> str:
 def _make_client_coordinator(
     mac: str, *, blocked: bool = False, rate_limited: bool = False
 ) -> MagicMock:
-    """Return a fake OmadaClientCoordinator holding one client."""
+    """Return a fake OmadaClientCoordinator holding one client.
+
+    The client-list entry carries no rate-limit state, matching the real
+    controller; `rate_limited` is reported only by the per-client detail.
+    """
     coord = MagicMock()
     coord.site_id = "site-1"
-    coord.data = {mac: {"blocked": blocked, "rate_limited": rate_limited}}
+    coord.data = {mac: {"blocked": blocked}}
     coord.api_client.block_client = AsyncMock()
     coord.api_client.unblock_client = AsyncMock()
     coord.api_client.set_client_rate_limit = AsyncMock()
     coord.api_client.clear_client_rate_limit = AsyncMock()
+    coord.api_client.get_client_detail = AsyncMock(
+        return_value={
+            "mac": mac,
+            "blocked": blocked,
+            "rateLimit": {
+                "enable": True,
+                "downEnable": rate_limited,
+                "upEnable": rate_limited,
+            },
+        }
+    )
     coord.api_client.get_clients = AsyncMock(return_value={"data": [], "totalRows": 0})
     return coord
 
@@ -168,6 +184,57 @@ async def test_budget_coordinator_clears_throttle_once_no_longer_exceeded(
     client_coordinator.api_client.clear_client_rate_limit.assert_awaited_once_with(
         "site-1", CLIENT_MAC
     )
+
+
+async def test_budget_coordinator_skips_throttle_already_in_effect(
+    hass: HomeAssistant,
+) -> None:
+    """A client whose detail already shows the throttle isn't PATCHed again."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC, rate_limited=True)
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.states[PERSON_ID] = _exceeded_state()
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.get_client_detail.assert_awaited_once_with(
+        "site-1", CLIENT_MAC
+    )
+    client_coordinator.api_client.set_client_rate_limit.assert_not_awaited()
+
+
+async def test_budget_coordinator_observe_only_leaves_clients_untouched(
+    hass: HomeAssistant,
+) -> None:
+    """Observe-only never lifts a block or throttle someone else applied."""
+    client_coordinator = _make_client_coordinator(
+        CLIENT_MAC, blocked=True, rate_limited=True
+    )
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=False)
+    coordinator.states[PERSON_ID] = PersonBudgetState(
+        daily_minutes=60, accumulated_seconds=0, last_reset=_today_as_last_reset()
+    )
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.get_client_detail.assert_not_awaited()
+    client_coordinator.api_client.unblock_client.assert_not_awaited()
+    client_coordinator.api_client.clear_client_rate_limit.assert_not_awaited()
+
+
+async def test_budget_coordinator_throttles_when_detail_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    """An unreadable client detail still applies the (idempotent) throttle."""
+    client_coordinator = _make_client_coordinator(CLIENT_MAC)
+    client_coordinator.api_client.get_client_detail.side_effect = OmadaApiError(
+        "detail failed"
+    )
+    coordinator = _make_coordinator(hass, client_coordinator, enforce=True)
+    coordinator.states[PERSON_ID] = _exceeded_state()
+
+    await coordinator._async_update_data()
+
+    client_coordinator.api_client.set_client_rate_limit.assert_awaited_once()
 
 
 _DT_UTIL_NOW = "custom_components.omada_open_api.coordinator.dt_util.now"

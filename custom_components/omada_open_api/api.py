@@ -636,6 +636,31 @@ class OmadaApiClient:
         _LOGGER.debug("Unblocking client %s", client_mac)
         await self._authenticated_request("post", url)
 
+    async def get_client_detail(self, site_id: str, client_mac: str) -> dict[str, Any]:
+        """Get one client's detail, including its rate-limit state.
+
+        The client list endpoints omit `rateLimit` entirely, even for a
+        throttled client; only this per-client detail reports it, offline
+        clients included.
+
+        Args:
+            site_id: Site ID the client belongs to
+            client_mac: MAC address of the client
+
+        Returns:
+            Client detail dictionary
+
+        Raises:
+            OmadaApiError: If the request fails
+
+        """
+        url = (
+            f"{self._api_url}/openapi/v1/{self._omada_id}"
+            f"/sites/{site_id}/clients/{client_mac}"
+        )
+        result = await self._authenticated_request("get", url)
+        return result.get("result", {})  # type: ignore[no-any-return]
+
     async def set_client_rate_limit(
         self, site_id: str, client_mac: str, down_kbps: int, up_kbps: int
     ) -> None:
