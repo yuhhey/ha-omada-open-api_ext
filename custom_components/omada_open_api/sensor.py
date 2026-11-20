@@ -1438,8 +1438,9 @@ class OmadaSiteSsidSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[list[dict[str, Any]]], StateType]
 
 
-# Client activity is reported in bytes per second; HA converts the native
-# unit to the suggested Mbit/s for display.
+# Client activity is reported in bytes per second (checked against the
+# cumulative traffic counters of a real controller on 2026-11-20); HA converts
+# the native unit to the suggested Mbit/s for display.
 SSID_SENSORS: tuple[OmadaSiteSsidSensorEntityDescription, ...] = (
     OmadaSiteSsidSensorEntityDescription(
         key="clients",
