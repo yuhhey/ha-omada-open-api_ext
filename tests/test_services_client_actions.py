@@ -6,9 +6,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.omada_open_api.api import OmadaApiError
-from custom_components.omada_open_api.const import DOMAIN
+from custom_components.omada_open_api.const import CONF_SELECTED_CLIENTS, DOMAIN
 from custom_components.omada_open_api.services import async_setup_services
 from custom_components.omada_open_api.types import OmadaRuntimeData
 
@@ -37,7 +38,7 @@ def _runtime_data(api_client, site_ids=("site_001",)):
 
 
 async def test_async_setup_services_registers_all_actions(hass) -> None:
-    """All five client-action services are registered."""
+    """All client-action services are registered."""
     await async_setup_services(hass)
 
     for service in (
@@ -46,6 +47,8 @@ async def test_async_setup_services_registers_all_actions(hass) -> None:
         "set_client_rate_limit",
         "clear_client_rate_limit",
         "get_client_snapshot",
+        "track_client",
+        "untrack_client",
     ):
         assert hass.services.has_service(DOMAIN, service)
 
@@ -223,5 +226,80 @@ async def test_api_error_is_wrapped_as_home_assistant_error(hass) -> None:
             DOMAIN,
             "block_client",
             {"config_entry_id": "entry1", "mac": "AA"},
+            blocking=True,
+        )
+
+
+def _tracked_entry(hass, api_client, selected_clients):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        entry_id="entry1",
+        options={CONF_SELECTED_CLIENTS: list(selected_clients)},
+    )
+    entry.add_to_hass(hass)
+    entry.runtime_data = _runtime_data(api_client)
+    return entry
+
+
+async def test_track_client_adds_normalized_mac_to_selected_clients(hass) -> None:
+    """track_client adds the MAC, in Omada's format, to the selected clients."""
+    entry = _tracked_entry(hass, MagicMock(), ["11-22-33-44-55-66"])
+    await async_setup_services(hass)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "track_client",
+        {"config_entry_id": "entry1", "mac": "aa:bb:cc:dd:ee:ff"},
+        blocking=True,
+    )
+
+    assert entry.options[CONF_SELECTED_CLIENTS] == [
+        "11-22-33-44-55-66",
+        "AA-BB-CC-DD-EE-FF",
+    ]
+
+
+async def test_track_client_is_idempotent(hass) -> None:
+    """Tracking an already-selected MAC (any separator style) changes nothing."""
+    entry = _tracked_entry(hass, MagicMock(), ["AA-BB-CC-DD-EE-FF"])
+    await async_setup_services(hass)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "track_client",
+        {"config_entry_id": "entry1", "mac": "aa:bb:cc:dd:ee:ff"},
+        blocking=True,
+    )
+
+    assert entry.options[CONF_SELECTED_CLIENTS] == ["AA-BB-CC-DD-EE-FF"]
+
+
+async def test_untrack_client_removes_mac_from_selected_clients(hass) -> None:
+    """untrack_client removes the MAC regardless of separator style."""
+    entry = _tracked_entry(
+        hass, MagicMock(), ["AA-BB-CC-DD-EE-FF", "11-22-33-44-55-66"]
+    )
+    await async_setup_services(hass)
+
+    await hass.services.async_call(
+        DOMAIN,
+        "untrack_client",
+        {"config_entry_id": "entry1", "mac": "aabbccddeeff"},
+        blocking=True,
+    )
+
+    assert entry.options[CONF_SELECTED_CLIENTS] == ["11-22-33-44-55-66"]
+
+
+async def test_track_client_rejects_invalid_mac(hass) -> None:
+    """A value that is not a MAC address raises a validation error."""
+    _tracked_entry(hass, MagicMock(), [])
+    await async_setup_services(hass)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "track_client",
+            {"config_entry_id": "entry1", "mac": "not-a-mac"},
             blocking=True,
         )

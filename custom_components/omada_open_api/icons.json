@@ -267,9 +267,6 @@
             },
             "vpn_client_connected_since": {
                 "default": "mdi:clock-start"
-            },
-            "wifi_budget_remaining": {
-                "default": "mdi:clock-alert-outline"
             }
         },
         "binary_sensor": {
@@ -278,6 +275,9 @@
             },
             "power_save": {
                 "default": "mdi:leaf"
+            },
+            "rate_limited": {
+                "default": "mdi:speedometer-slow"
             },
             "wan_connected": {
                 "default": "mdi:ethernet"
@@ -299,9 +299,6 @@
                 "state": {
                     "off": "mdi:hub-outline"
                 }
-            },
-            "wifi_budget_exceeded": {
-                "default": "mdi:clock-alert-outline"
             }
         },
         "switch": {
@@ -355,20 +352,6 @@
                 "state": {
                     "off": "mdi:wifi-off"
                 }
-            },
-            "wifi_budget_enforce": {
-                "default": "mdi:clock-alert-outline"
-            },
-            "wifi_budget_hard_block": {
-                "default": "mdi:clock-alert-outline"
-            },
-            "wifi_budget_override": {
-                "default": "mdi:clock-alert-outline"
-            }
-        },
-        "number": {
-            "wifi_budget_daily_minutes": {
-                "default": "mdi:clock-alert-outline"
             }
         },
         "button": {
@@ -383,15 +366,6 @@
             },
             "locate": {
                 "default": "mdi:crosshairs-gps"
-            },
-            "wifi_budget_add_15_min": {
-                "default": "mdi:clock-alert-outline"
-            },
-            "wifi_budget_add_30_min": {
-                "default": "mdi:clock-alert-outline"
-            },
-            "wifi_budget_refill": {
-                "default": "mdi:clock-alert-outline"
             }
         }
     }

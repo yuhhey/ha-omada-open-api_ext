@@ -33,25 +33,21 @@ CONF_ENABLE_THREAT_HEATMAP_SENSORS = "enable_threat_heatmap_sensors"
 CONF_ENABLE_VPN_SENSORS = "enable_vpn_sensors"
 CONF_ENABLE_WAN_SPEED_TEST = "enable_wan_speed_test"
 
-# Wi-Fi budget: per-person daily time budgets built on HA's person/device_tracker
-# links. An exhausted budget throttles (gentle); a separate per-person hard_block
-# switch fully blocks regardless of budget (e.g. bedtime).
-CONF_ENABLE_WIFI_BUDGET = "enable_wifi_budget"
-CONF_BUDGET_PERSONS = "budget_persons"  # {person_entity_id: {name, daily_minutes}}
-CONF_BUDGET_RESET_TIME = "budget_reset_time"  # "HH:MM", local time
-DEFAULT_BUDGET_RESET_TIME = "00:00"
-CONF_BUDGET_THROTTLE_DOWN_KBPS = "budget_throttle_down_kbps"
-CONF_BUDGET_THROTTLE_UP_KBPS = "budget_throttle_up_kbps"
-DEFAULT_BUDGET_THROTTLE_DOWN_KBPS = 64
-DEFAULT_BUDGET_THROTTLE_UP_KBPS = 32
-CONF_BUDGET_ACTIVE_KB_PER_MINUTE = "budget_active_kb_per_minute"
-DEFAULT_BUDGET_ACTIVE_KB_PER_MINUTE = 200
-CONF_BUDGET_BLOCK_UNKNOWN_MACS = "budget_block_unknown_macs"
-CONF_BUDGET_EXEMPT_MACS = "budget_exempt_macs"
-CONF_BUDGET_EXEMPT_SSIDS = "budget_exempt_ssids"
-CONF_BUDGET_USAGE_LOG = "budget_usage_log"
-BUDGET_SCAN_INTERVAL = 60  # seconds
-ICON_BUDGET = "mdi:clock-alert-outline"
+# Options left behind by the Wi-Fi budget, which moved to the separate LAN
+# access integration; the config entry migration to minor version 2 drops them.
+LEGACY_BUDGET_OPTION_KEYS = (
+    "enable_wifi_budget",
+    "budget_persons",
+    "budget_reset_time",
+    "budget_throttle_down_kbps",
+    "budget_throttle_up_kbps",
+    "budget_active_kb_per_minute",
+    "budget_block_unknown_macs",
+    "budget_exempt_macs",
+    "budget_exempt_ssids",
+    "budget_usage_log",
+)
+LEGACY_BUDGET_DEVICE_PREFIX = "budget_"
 
 # Controller types
 CONTROLLER_TYPE_CLOUD = "cloud"

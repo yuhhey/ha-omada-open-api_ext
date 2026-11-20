@@ -14,9 +14,8 @@ from homeassistant.helpers.entity import (  # type: ignore[attr-defined]
 )
 
 from .api import OmadaApiError
-from .const import DOMAIN, ICON_BUDGET
+from .const import DOMAIN
 from .coordinator import (
-    OmadaBudgetCoordinator,
     OmadaClientCoordinator,
     OmadaSiteCoordinator,
     OmadaWanSpeedTestCoordinator,
@@ -121,37 +120,6 @@ async def async_setup_entry(
 
         _async_check_new_clients()
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
-
-    _setup_wifi_budget_buttons(rd.budget_coordinator, async_add_entities)
-
-
-def _setup_wifi_budget_buttons(
-    coordinator: OmadaBudgetCoordinator | None,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    """Create top-up buttons (+15 min, +30 min, refill) per configured person.
-
-    The set of budgeted persons is fixed at config time, so this needs no
-    dynamic-discovery listener. A no-op when the budget feature isn't
-    configured.
-    """
-    if coordinator is None:
-        return
-    entities: list[ButtonEntity] = []
-    for person_entity_id in coordinator.persons:
-        entities.append(
-            OmadaPersonBudgetAddMinutesButton(
-                coordinator, person_entity_id, 15, "wifi_budget_add_15_min"
-            )
-        )
-        entities.append(
-            OmadaPersonBudgetAddMinutesButton(
-                coordinator, person_entity_id, 30, "wifi_budget_add_30_min"
-            )
-        )
-        entities.append(OmadaPersonBudgetRefillButton(coordinator, person_entity_id))
-    if entities:
-        async_add_entities(entities)
 
 
 def _make_wan_speed_test_button_listener(
@@ -438,80 +406,3 @@ class OmadaDeviceLocateButton(
             raise HomeAssistantError(
                 f"Failed to locate device {self._device_mac}"
             ) from err
-
-
-class OmadaPersonBudgetAddMinutesButton(
-    OmadaEntity[OmadaBudgetCoordinator], ButtonEntity
-):
-    """Give a person back a fixed number of Wi-Fi budget minutes."""
-
-    _attr_icon = ICON_BUDGET
-    _attr_entity_category = EntityCategory.CONFIG
-
-    def __init__(
-        self,
-        coordinator: OmadaBudgetCoordinator,
-        person_entity_id: str,
-        minutes: int,
-        translation_key: str,
-    ) -> None:
-        """Initialize a top-up button giving back `minutes` for `person_entity_id`."""
-        super().__init__(coordinator)
-        self._person_entity_id = person_entity_id
-        self._minutes = minutes
-        config = coordinator.persons[person_entity_id]
-        self._attr_translation_key = translation_key
-        self._attr_unique_id = f"{DOMAIN}_budget_{person_entity_id}_{translation_key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"budget_{person_entity_id}")},
-            name=config.name,
-            manufacturer="Wi-Fi Budget",
-            model="Person Budget",
-        )
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self._person_entity_id in self.coordinator.states
-        )
-
-    async def async_press(self) -> None:
-        """Give the person back this button's fixed number of minutes."""
-        await self.coordinator.async_add_minutes(self._person_entity_id, self._minutes)
-
-
-class OmadaPersonBudgetRefillButton(OmadaEntity[OmadaBudgetCoordinator], ButtonEntity):
-    """Reset a person's Wi-Fi budget usage for today, as a fresh period would."""
-
-    _attr_icon = ICON_BUDGET
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = "wifi_budget_refill"
-
-    def __init__(
-        self, coordinator: OmadaBudgetCoordinator, person_entity_id: str
-    ) -> None:
-        """Initialize the refill button for `person_entity_id`."""
-        super().__init__(coordinator)
-        self._person_entity_id = person_entity_id
-        config = coordinator.persons[person_entity_id]
-        self._attr_unique_id = f"{DOMAIN}_budget_{person_entity_id}_refill"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"budget_{person_entity_id}")},
-            name=config.name,
-            manufacturer="Wi-Fi Budget",
-            model="Person Budget",
-        )
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self._person_entity_id in self.coordinator.states
-        )
-
-    async def async_press(self) -> None:
-        """Reset the person's usage for today."""
-        await self.coordinator.async_refill(self._person_entity_id)

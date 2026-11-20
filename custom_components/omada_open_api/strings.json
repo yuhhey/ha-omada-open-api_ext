@@ -165,9 +165,7 @@
                     "device_entity_settings": "Device Entity Settings",
                     "client_entity_settings": "Client Entity Settings",
                     "site_entity_settings": "Site Entity Settings",
-                    "gateway_entity_settings": "Gateway Entity Settings",
-                    "wifi_budget": "Wi-Fi Budget",
-                    "wifi_budget_unknown_macs": "Wi-Fi Budget: Unknown Devices"
+                    "gateway_entity_settings": "Gateway Entity Settings"
                 }
             },
             "client_selection": {
@@ -241,43 +239,7 @@
                     "enable_vpn_sensors": "VPN monitoring sensors (tunnels and peers)",
                     "enable_wan_speed_test": "WAN speed test (trigger button, results, and running status)"
                 }
-            },
-            "wifi_budget": {
-                "title": "Wi-Fi Budget",
-                "description": "Set a daily Wi-Fi time budget per Home Assistant `person`, built on this integration's own client device trackers — no separate MAC-to-person mapping needed. Only persons with at least one such tracker are listed.\n\nA person's minutes accrue only while their traffic rate is above the active threshold below — merely connected and idle doesn't count. Set a person's minutes to 0 to track them without a limit.\n\nAn exceeded budget throttles (messages/notifications still get through), not a full block — use the person's own hard-block switch for that (e.g. bedtime). Enforcement starts disabled (observe-only): a separate switch entity per entry turns on actually throttling, so budgets can be dialed in safely first.\n\nAfter selecting new persons here and saving, revisit this step to set their daily minutes (defaults to 60 until then).",
-                "data": {
-                    "enable_wifi_budget": "Enable Wi-Fi budget tracking",
-                    "budget_persons": "Persons to budget",
-                    "budget_reset_time": "Daily reset time (HH:MM, local time)",
-                    "budget_throttle_down_kbps": "Throttled download speed (KB/s)",
-                    "budget_throttle_up_kbps": "Throttled upload speed (KB/s)",
-                    "budget_active_kb_per_minute": "Active-use threshold (KB/minute)",
-                    "budget_usage_log": "Log usage for calibration"
-                },
-                "data_description": {
-                    "budget_reset_time": "Each person's accumulated usage returns to zero at this time every day.",
-                    "budget_throttle_down_kbps": "Download speed left to a person once their daily budget is exceeded and enforcement is on.",
-                    "budget_throttle_up_kbps": "Upload speed left to a person once their daily budget is exceeded and enforcement is on.",
-                    "budget_active_kb_per_minute": "Traffic rate above which a device counts as actively in use, not merely connected. Calibrate by comparing idle overnight traffic against real use.",
-                    "budget_usage_log": "Appends one row per person, per update, to wifi_budget_usage.csv in this Home Assistant instance's config directory — compare idle-overnight KB/minute against real use to calibrate the active-use threshold."
-                }
-            },
-            "wifi_budget_unknown_macs": {
-                "title": "Wi-Fi Budget: Unknown Devices",
-                "description": "A general network-security gate, separate from any one person's budget: block every client the controller sees that is not resolved for a budgeted person and not exempt. Checked (and reasserted if undone from the Omada UI) on every tick, in observe mode it only logs what it would block.\n\nTurn this on only after every budgeted device has joined the network at least once — the controller must already know a MAC to tell it apart from an unknown one.\n\nInfrastructure (switches, APs, printers, a NAS) goes under exempt MACs. A guest network with ever-changing MACs is better handled with an exempt SSID instead — any client on a listed SSID is left alone, whatever its MAC.",
-                "data": {
-                    "budget_block_unknown_macs": "Block unknown devices",
-                    "budget_exempt_macs": "Exempt MACs (comma-separated)",
-                    "budget_exempt_ssids": "Exempt SSIDs"
-                },
-                "data_description": {
-                    "budget_exempt_macs": "Infrastructure that must never be budgeted or blocked, e.g. AA-BB-CC-DD-EE-10, AA-BB-CC-DD-EE-11.",
-                    "budget_exempt_ssids": "Any client connected to one of these SSIDs is never blocked by this gate, whatever its MAC."
-                }
             }
-        },
-        "abort": {
-            "no_budget_persons": "No `person` entity has a device tracker from this integration yet. Link a person to one of this integration's client trackers (Settings → People) and try again."
         },
         "error": {
             "invalid_reset_time": "Enter the daily reset time as HH:MM, e.g. 00:00 or 23:30."
@@ -566,9 +528,6 @@
             },
             "wan_speed_test_last_test": {
                 "name": "{port_name} speed test last test"
-            },
-            "wifi_budget_remaining": {
-                "name": "Wi-Fi budget remaining"
             }
         },
         "binary_sensor": {
@@ -577,6 +536,9 @@
             },
             "power_save": {
                 "name": "Power save"
+            },
+            "rate_limited": {
+                "name": "Rate limited"
             },
             "wan_connected": {
                 "name": "{port_name} connected"
@@ -611,9 +573,6 @@
                     "off": "Disconnected",
                     "on": "Connected"
                 }
-            },
-            "wifi_budget_exceeded": {
-                "name": "Wi-Fi budget exceeded"
             }
         },
         "switch": {
@@ -649,20 +608,6 @@
             },
             "radio_6g": {
                 "name": "6 GHz radio"
-            },
-            "wifi_budget_enforce": {
-                "name": "Wi-Fi budget enforcement"
-            },
-            "wifi_budget_hard_block": {
-                "name": "Wi-Fi budget hard block"
-            },
-            "wifi_budget_override": {
-                "name": "Wi-Fi budget override"
-            }
-        },
-        "number": {
-            "wifi_budget_daily_minutes": {
-                "name": "Wi-Fi budget daily minutes"
             }
         },
         "button": {
@@ -680,15 +625,6 @@
             },
             "wan_speed_test": {
                 "name": "{port_name} run speed test"
-            },
-            "wifi_budget_add_15_min": {
-                "name": "Wi-Fi budget +15 min"
-            },
-            "wifi_budget_add_30_min": {
-                "name": "Wi-Fi budget +30 min"
-            },
-            "wifi_budget_refill": {
-                "name": "Wi-Fi budget refill"
             }
         },
         "update": {
@@ -706,6 +642,9 @@
         },
         "ambiguous_site": {
             "message": "Config entry {config_entry_id} monitors more than one site; specify site_id."
+        },
+        "invalid_mac": {
+            "message": "{mac} is not a valid MAC address."
         }
     },
     "issues": {
