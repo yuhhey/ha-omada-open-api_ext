@@ -29,14 +29,12 @@ from homeassistant.helpers.entity import (  # type: ignore[attr-defined]
 )
 from homeassistant.util import dt as dt_util
 
-from .budget import remaining_seconds
 from .const import (
     CONF_ENABLE_DEVICE_BANDWIDTH_SENSORS,
     CONF_ENABLE_DEVICE_DIAGNOSTIC_SENSORS,
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     DOMAIN,
-    ICON_BUDGET,
     ICON_CLIENTS,
     ICON_CPU,
     ICON_DEVICE_TYPE,
@@ -56,7 +54,6 @@ from .const import (
 )
 from .coordinator import (
     OmadaAppTrafficCoordinator,
-    OmadaBudgetCoordinator,
     OmadaClientCoordinator,
     OmadaDeviceStatsCoordinator,
     OmadaSiteCoordinator,
@@ -1495,26 +1492,6 @@ def _setup_threat_heatmap_sensors(
         async_add_entities(entities)
 
 
-def _setup_wifi_budget_sensors(
-    coordinator: OmadaBudgetCoordinator | None,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    """Create one remaining-budget sensor per configured person.
-
-    The set of budgeted persons is fixed at config time (via the options
-    flow), so unlike device/client sensors this needs no dynamic-discovery
-    listener. A no-op when the budget feature isn't configured.
-    """
-    if coordinator is None:
-        return
-    entities: list[SensorEntity] = [
-        OmadaPersonBudgetRemainingSensor(coordinator, person_entity_id)
-        for person_entity_id in coordinator.persons
-    ]
-    if entities:
-        async_add_entities(entities)
-
-
 def _make_device_sensor(
     coordinator: OmadaSiteCoordinator,
     description: OmadaSensorEntityDescription,
@@ -1674,7 +1651,6 @@ async def async_setup_entry(  # pylint: disable=too-many-locals,too-many-stateme
         _setup_threat_heatmap_sensors(
             rd.threat_heatmap_coordinators, async_add_entities
         )
-    _setup_wifi_budget_sensors(rd.budget_coordinator, async_add_entities)
     _migrate_5g_entity_ids(hass, entry)
     _purge_absent_band_entities(hass, entry, coordinators)
 
@@ -1693,7 +1669,7 @@ async def async_setup_entry(  # pylint: disable=too-many-locals,too-many-stateme
         def _async_check_new_devices(
             coord: OmadaSiteCoordinator = coordinator,
         ) -> None:
-            """Add sensors for newly discovered devices, PoE ports, and budgets."""
+            """Add sensors for newly discovered devices and PoE ports."""
             new_entities: list[SensorEntity] = []
 
             # Device sensors for new infrastructure devices.
@@ -2105,48 +2081,6 @@ class OmadaThreatHeatmapSensor(
             "max": data["max"],
             "points": data["points"],
         }
-
-
-class OmadaPersonBudgetRemainingSensor(
-    OmadaEntity[OmadaBudgetCoordinator], SensorEntity
-):
-    """Remaining daily Wi-Fi budget, in minutes, for one tracked person."""
-
-    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
-    _attr_icon = ICON_BUDGET
-    _attr_translation_key = "wifi_budget_remaining"
-    _attr_suggested_display_precision = 0
-
-    def __init__(
-        self, coordinator: OmadaBudgetCoordinator, person_entity_id: str
-    ) -> None:
-        """Initialize the remaining-budget sensor for `person_entity_id`."""
-        super().__init__(coordinator)
-        self._person_entity_id = person_entity_id
-        config = coordinator.persons[person_entity_id]
-        self._attr_unique_id = f"{DOMAIN}_budget_{person_entity_id}_remaining"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"budget_{person_entity_id}")},
-            name=config.name,
-            manufacturer="Wi-Fi Budget",
-            model="Person Budget",
-        )
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the minutes left in the person's budget today."""
-        state = self.coordinator.states.get(self._person_entity_id)
-        if state is None:
-            return None
-        return round(remaining_seconds(state) / 60, 1)
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self._person_entity_id in self.coordinator.states
-        )
 
 
 class OmadaClientSensor(OmadaEntity[OmadaClientCoordinator], SensorEntity):

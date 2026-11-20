@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from .api import OmadaApiClient
     from .coordinator import (
         OmadaAppTrafficCoordinator,
-        OmadaBudgetCoordinator,
         OmadaClientCoordinator,
         OmadaDeviceStatsCoordinator,
         OmadaSiteCoordinator,
@@ -41,7 +40,6 @@ class OmadaRuntimeData:
     wan_speed_test_coordinators: dict[tuple[str, str], OmadaWanSpeedTestCoordinator] = (
         field(default_factory=dict)
     )
-    budget_coordinator: OmadaBudgetCoordinator | None = None
 
 
 type OmadaConfigEntry = ConfigEntry[OmadaRuntimeData]
