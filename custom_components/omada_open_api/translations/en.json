@@ -274,6 +274,21 @@
             "site_poe_consumption": {
                 "name": "PoE consumption"
             },
+            "site_wired_download": {
+                "name": "Wired download"
+            },
+            "site_wired_upload": {
+                "name": "Wired upload"
+            },
+            "site_ssid_clients": {
+                "name": "{ssid} clients"
+            },
+            "site_ssid_download": {
+                "name": "{ssid} download"
+            },
+            "site_ssid_upload": {
+                "name": "{ssid} upload"
+            },
             "uptime": {
                 "name": "Uptime"
             },
