@@ -639,7 +639,17 @@ class OmadaSsidSwitch(
     async def async_update(self) -> None:
         """Fetch current SSID state from coordinator data."""
         await super().async_update()
-        ssids = self.coordinator.data.get("ssids", [])
+        self._sync_from_coordinator()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Pick up SSID changes made outside Home Assistant on every refresh."""
+        self._sync_from_coordinator()
+        super()._handle_coordinator_update()
+
+    def _sync_from_coordinator(self) -> None:
+        """Update the cached enabled state from the latest coordinator data."""
+        ssids = (self.coordinator.data or {}).get("ssids", [])
         for ssid in ssids:
             if ssid.get("ssidId") == self._ssid_id:
                 self._enabled = ssid.get("broadcast", True) and not ssid.get(
@@ -801,8 +811,18 @@ class OmadaApSsidSwitch(
     async def async_update(self) -> None:
         """Fetch current state from coordinator."""
         await super().async_update()
+        self._sync_from_coordinator()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Pick up per-AP SSID changes made outside Home Assistant on refresh."""
+        self._sync_from_coordinator()
+        super()._handle_coordinator_update()
+
+    def _sync_from_coordinator(self) -> None:
+        """Update the cached enabled state from the latest coordinator data."""
         # Refresh from coordinator data stored in "ap_ssid_overrides"
-        ap_overrides = self.coordinator.data.get("ap_ssid_overrides", {})
+        ap_overrides = (self.coordinator.data or {}).get("ap_ssid_overrides", {})
         ap_data = ap_overrides.get(self._ap_mac, {})
         ssid_overrides = ap_data.get("ssidOverrides", [])
 

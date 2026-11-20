@@ -361,3 +361,26 @@ async def test_ssid_switch_sanitize_vlan_mode_default(
     sanitized = switch._sanitize_ssid_config(detail)
     assert "vlanId" not in sanitized
     assert "customConfig" not in sanitized.get("vlanSetting", {})
+
+
+async def test_ssid_switch_follows_coordinator_update(hass: HomeAssistant) -> None:
+    """A coordinator refresh updates the state without an explicit async_update."""
+    ssid_data = {
+        "ssidId": "ssid_001",
+        "wlanId": "wlan_001",
+        "ssidName": "HomeWiFi",
+        "broadcast": True,
+    }
+    switch = _create_ssid_switch(hass, ssid_data)
+    switch.async_write_ha_state = MagicMock()
+    assert switch.is_on is True
+
+    switch.coordinator.data = {
+        "ssids": [{**ssid_data, "broadcast": False}],
+        "site_id": "site_001",
+        "site_name": "Test Site",
+    }
+    switch._handle_coordinator_update()
+
+    assert switch.is_on is False
+    switch.async_write_ha_state.assert_called_once()

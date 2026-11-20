@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.exceptions import HomeAssistantError
 import pytest
@@ -293,3 +293,27 @@ async def test_ap_ssid_switch_turn_off_api_error(mock_coordinator, mock_api_clie
 
     with pytest.raises(HomeAssistantError):
         await switch.async_turn_off()
+
+
+async def test_ap_ssid_switch_follows_coordinator_update(mock_coordinator):
+    """A coordinator refresh updates the state without an explicit async_update."""
+    switch = OmadaApSsidSwitch(
+        mock_coordinator,
+        SAMPLE_AP_MAC,
+        SAMPLE_AP_NAME,
+        SAMPLE_AP_SSID_OVERRIDE,
+    )
+    switch.async_write_ha_state = MagicMock()
+    assert switch.is_on is True
+
+    mock_coordinator.data = {
+        "ap_ssid_overrides": {
+            SAMPLE_AP_MAC: {
+                "ssidOverrides": [{**SAMPLE_AP_SSID_OVERRIDE, "ssidEnable": False}],
+            }
+        }
+    }
+    switch._handle_coordinator_update()
+
+    assert switch.is_on is False
+    switch.async_write_ha_state.assert_called_once()
