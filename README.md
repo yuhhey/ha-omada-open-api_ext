@@ -72,6 +72,7 @@ Not every feature works on every setup — some need specific hardware:
 | Application (DPI) traffic | Sensor | Gateway with DPI enabled, plus clients/apps selected in Options |
 | PoE budget/used/remaining, per-port power & switch | Sensor, Switch | PoE-capable switch (switch needs write access) |
 | Site totals (clients, guest clients, PoE consumption) | Sensor | Any selected site |
+| Per-SSID clients and download/upload rate, wired download/upload rate | Sensor | Any selected site |
 | Site-wide SSID/LED controls and WLAN optimization | Switch, Button, Binary Sensor | Any site (controls need write access) |
 | Threat heatmap (rolling hourly/daily/weekly/monthly) | Sensor | Controller with the Omada Threat Management API — not on the free cloud tier (see below); can be disabled in Options |
 | Client sensors, presence, block/unblock, reconnect | Sensor, Binary Sensor, Device Tracker, Switch, Button | Selected client (RSSI/SNR/power-save are wireless-only; block/unblock and reconnect need write access) |
@@ -216,6 +217,9 @@ combination.
 |---|---|---|
 | Sensor | `sensor.home_total_clients` | Total, wired, wireless, and guest clients across the site |
 | Sensor | `sensor.home_poe_consumption` | Aggregate PoE consumption |
+| Sensor | `sensor.home_<ssid>_clients` | Active clients connected to one SSID (one per SSID, created as SSIDs appear) |
+| Sensor | `sensor.home_<ssid>_download` / `_upload` | Summed client activity on that SSID; native B/s, shown in Mbit/s. Keyed by SSID ID, so renaming an SSID keeps history; a removed SSID becomes unavailable |
+| Sensor | `sensor.home_wired_download` / `_upload` | Summed activity of all wired clients |
 | Switch | `switch.home_led` | Site-wide device LED control |
 | Button | `button.home_wlan_optimization` | Start WLAN/RF optimization |
 | Binary Sensor | `binary_sensor.home_wlan_optimization_running` | WLAN optimization running state |
