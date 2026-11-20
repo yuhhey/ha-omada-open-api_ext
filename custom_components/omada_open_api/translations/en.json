@@ -531,6 +531,9 @@
             }
         },
         "binary_sensor": {
+            "ssid_enabled": {
+                "name": "{ssid_name} enabled"
+            },
             "status": {
                 "name": "Status"
             },

@@ -133,6 +133,7 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
     known_wan_port_keys: set[str] = set()
     known_vpn_binary_keys: set[str] = set()
     known_vpn_peer_binary_keys: set[str] = set()
+    known_ssid_keys: set[str] = set()
 
     for coordinator in coordinators.values():
 
@@ -204,6 +205,9 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
                 if vpn_peer_entities:
                     new_entities.extend(vpn_peer_entities)
 
+            # Site-wide "SSID enabled" sensors for new SSIDs.
+            new_entities.extend(_build_ssid_enabled_sensors(coord, known_ssid_keys))
+
             if new_entities:
                 async_add_entities(new_entities)
 
@@ -254,6 +258,24 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
 
         _async_check_new_clients()
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
+
+
+def _build_ssid_enabled_sensors(
+    coord: OmadaSiteCoordinator, known_keys: set[str]
+) -> list[BinarySensorEntity]:
+    """Return SSID enabled sensors for SSIDs not seen before."""
+    entities: list[BinarySensorEntity] = []
+    ssids = coord.data.get("ssids", []) if coord.data else []
+    for ssid in ssids:
+        ssid_id = ssid.get("ssidId")
+        if not ssid_id:
+            continue
+        key = f"{coord.site_id}_{ssid_id}"
+        if key in known_keys:
+            continue
+        known_keys.add(key)
+        entities.append(OmadaSsidEnabledBinarySensor(coord, ssid))
+    return entities
 
 
 def _setup_wan_speed_test_running_sensors(
@@ -501,6 +523,57 @@ class OmadaClientBinarySensor(
             return False
 
         return self.entity_description.available_fn(client_data)
+
+
+class OmadaSsidEnabledBinarySensor(
+    OmadaEntity[OmadaSiteCoordinator],
+    BinarySensorEntity,
+):
+    """Whether an SSID is enabled in the site WLAN configuration (``ssidEnable``).
+
+    An SSID switched off here is not served by any AP, while its broadcast
+    flag (the SSID broadcast switch) and per-AP overrides may still read on.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "ssid_enabled"
+
+    def __init__(
+        self,
+        coordinator: OmadaSiteCoordinator,
+        ssid_data: dict[str, Any],
+    ) -> None:
+        """Initialize the SSID enabled binary sensor."""
+        super().__init__(coordinator)
+        self._ssid_id: str = ssid_data.get("ssidId", "")
+        ssid_name = ssid_data.get("ssidName", ssid_data.get("name", "Unknown SSID"))
+        self._attr_translation_placeholders = {"ssid_name": ssid_name}
+        self._attr_unique_id = (
+            f"omada_open_api_{coordinator.site_id}_ssid_{self._ssid_id}_enabled"
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"site_{coordinator.site_id}")},
+        )
+
+    def _get_ssid(self) -> dict[str, Any] | None:
+        """Return this SSID's row from the latest coordinator data."""
+        for ssid in (self.coordinator.data or {}).get("ssids", []):
+            if ssid.get("ssidId") == self._ssid_id:
+                return ssid  # type: ignore[no-any-return]
+        return None
+
+    @property
+    def is_on(self) -> bool:
+        """Return True when the SSID is enabled in the WLAN configuration."""
+        ssid = self._get_ssid()
+        return bool(ssid.get("ssidEnable", True)) if ssid else False
+
+    @property
+    def available(self) -> bool:
+        """Return True while the SSID is listed and the coordinator is healthy."""
+        if not self.coordinator.last_update_success:
+            return False
+        return self._get_ssid() is not None
 
 
 class OmadaWlanOptimizationBinarySensor(
