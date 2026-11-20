@@ -1455,3 +1455,45 @@ async def test_has_wireless_radio_not_set_for_switch(
 
     devices = coordinator.data["devices"]
     assert devices[switch_mac].get("has_wireless_radio", False) is False
+
+
+async def test_client_coordinator_reads_rate_limit_from_detail(
+    hass: HomeAssistant, mock_api_client: MagicMock
+) -> None:
+    """rate_limited comes from the v1 client detail, which the list omits."""
+    mock_api_client.get_client_detail = AsyncMock(
+        return_value={"rateLimit": {"enable": True, "downEnable": True}}
+    )
+    coordinator = OmadaClientCoordinator(
+        hass=hass,
+        api_client=mock_api_client,
+        site_id=TEST_SITE_ID,
+        site_name=TEST_SITE_NAME,
+        selected_client_macs=["11-22-33-44-55-AA"],
+    )
+
+    await coordinator.async_refresh()
+
+    mock_api_client.get_client_detail.assert_awaited_once_with(
+        TEST_SITE_ID, "11-22-33-44-55-AA"
+    )
+    assert coordinator.data["11-22-33-44-55-AA"]["rate_limited"] is True
+
+
+async def test_client_coordinator_rate_limit_unknown_on_detail_error(
+    hass: HomeAssistant, mock_api_client: MagicMock
+) -> None:
+    """A failed detail read leaves rate_limited unknown but keeps the client."""
+    mock_api_client.get_client_detail = AsyncMock(side_effect=OmadaApiError("boom"))
+    coordinator = OmadaClientCoordinator(
+        hass=hass,
+        api_client=mock_api_client,
+        site_id=TEST_SITE_ID,
+        site_name=TEST_SITE_NAME,
+        selected_client_macs=["11-22-33-44-55-AA"],
+    )
+
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success is True
+    assert coordinator.data["11-22-33-44-55-AA"]["rate_limited"] is None

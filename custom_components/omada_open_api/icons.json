@@ -279,6 +279,9 @@
             "power_save": {
                 "default": "mdi:leaf"
             },
+            "rate_limited": {
+                "default": "mdi:speedometer-slow"
+            },
             "wan_connected": {
                 "default": "mdi:ethernet"
             },

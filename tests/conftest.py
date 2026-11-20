@@ -209,6 +209,7 @@ def mock_config_entry_data() -> dict:
 def mock_api_client() -> MagicMock:
     """Create a mock OmadaApiClient."""
     client = MagicMock()
+    client.get_client_detail = AsyncMock(return_value={})
     client.api_url = TEST_API_URL
 
     # Default happy-path return values

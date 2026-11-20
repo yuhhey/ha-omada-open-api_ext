@@ -1209,6 +1209,16 @@ class OmadaClientCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if processed.get("active"):
                         self.last_seen[mac] = now
 
+            # The list endpoint never reports rateLimit, so read it from each
+            # selected client's detail; a failed read leaves it unknown.
+            rate_limits = await asyncio.gather(
+                *(self._async_read_rate_limited(mac) for mac in clients_by_mac)
+            )
+            for client_data, rate_limited in zip(
+                clients_by_mac.values(), rate_limits, strict=True
+            ):
+                client_data["rate_limited"] = rate_limited
+
             _LOGGER.debug(
                 "Fetched %d/%d selected clients from site %s",
                 len(clients_by_mac),
@@ -1219,6 +1229,15 @@ class OmadaClientCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
         return clients_by_mac
+
+    async def _async_read_rate_limited(self, mac: str) -> bool | None:
+        """Return whether `mac` is rate-limited, or None if it can't be read."""
+        try:
+            detail = await self.api_client.get_client_detail(self.site_id, mac)
+        except OmadaApiError:
+            _LOGGER.debug("Rate-limit state of %s unavailable", mac)
+            return None
+        return is_rate_limited(detail)
 
 
 class OmadaAppTrafficCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):

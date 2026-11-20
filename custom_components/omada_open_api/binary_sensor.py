@@ -76,6 +76,14 @@ CLIENT_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
         value_fn=lambda client: client.get("power_save", False),
         available_fn=lambda client: client.get("wireless", False),
     ),
+    OmadaBinarySensorEntityDescription(
+        key="rate_limited",
+        translation_key="rate_limited",
+        name="Rate limited",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda client: bool(client.get("rate_limited")),
+        available_fn=lambda client: client.get("rate_limited") is not None,
+    ),
 )
 
 # WAN port binary sensors (per-port, using translation_placeholders)

@@ -578,6 +578,9 @@
             "power_save": {
                 "name": "Power save"
             },
+            "rate_limited": {
+                "name": "Rate limited"
+            },
             "wan_connected": {
                 "name": "{port_name} connected"
             },
