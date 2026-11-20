@@ -706,6 +706,9 @@
         },
         "ambiguous_site": {
             "message": "Config entry {config_entry_id} monitors more than one site; specify site_id."
+        },
+        "invalid_mac": {
+            "message": "{mac} is not a valid MAC address."
         }
     },
     "issues": {
