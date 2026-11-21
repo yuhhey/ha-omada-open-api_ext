@@ -219,6 +219,7 @@ combination.
 | Switch | `switch.home_led` | Site-wide device LED control |
 | Button | `button.home_wlan_optimization` | Start WLAN/RF optimization |
 | Binary Sensor | `binary_sensor.home_wlan_optimization_running` | WLAN optimization running state |
+| Binary Sensor | `binary_sensor.home_guest_wifi_enabled` | Whether each SSID is enabled in the WLAN configuration; off when the SSID is switched off there even though its broadcast switch stays on |
 
 ### Per Gateway WAN Port
 
