@@ -1,10 +1,16 @@
-"""Tests for OmadaSiteCoordinator._assign_clients_to_devices."""
+"""Tests for OmadaSiteCoordinator client fetching and assignment."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock, MagicMock
 
 from custom_components.omada_open_api.coordinator import OmadaSiteCoordinator
+
+from .conftest import TEST_SITE_ID, TEST_SITE_NAME
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 
 def _make_clients() -> list[dict[str, Any]]:
@@ -200,3 +206,66 @@ def test_assign_clients_wireless_prefers_ap() -> None:
 
     assert len(devices["AP-MAC-01"]["connected_clients"]) == 1
     assert len(devices["SW-MAC-01"]["connected_clients"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# SSID and activity fields in all_clients
+# ---------------------------------------------------------------------------
+
+
+async def _refresh_with_clients(
+    hass: HomeAssistant,
+    mock_api_client: MagicMock,
+    clients: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Refresh a site coordinator with the given raw clients."""
+    mock_api_client.get_clients = AsyncMock(
+        return_value={"data": clients, "totalRows": len(clients), "currentPage": 1}
+    )
+    coordinator = OmadaSiteCoordinator(
+        hass=hass,
+        api_client=mock_api_client,
+        site_id=TEST_SITE_ID,
+        site_name=TEST_SITE_NAME,
+    )
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success is True
+    result: list[dict[str, Any]] = coordinator.data["all_clients"]
+    return result
+
+
+async def test_all_clients_include_ssid_and_activity(
+    hass: HomeAssistant, mock_api_client: MagicMock
+) -> None:
+    """Test that wireless clients carry their SSID and activity rates."""
+    clients = await _refresh_with_clients(
+        hass,
+        mock_api_client,
+        [
+            {
+                "mac": "CC-00-00-00-00-01",
+                "active": True,
+                "wireless": True,
+                "ssid": "Home",
+                "activity": 1500,
+                "uploadActivity": 300,
+            }
+        ],
+    )
+    assert clients[0]["ssid"] == "Home"
+    assert clients[0]["activity"] == 1500
+    assert clients[0]["upload_activity"] == 300
+
+
+async def test_all_clients_missing_ssid_and_activity_are_none(
+    hass: HomeAssistant, mock_api_client: MagicMock
+) -> None:
+    """Test that absent or empty fields become None rather than 0."""
+    clients = await _refresh_with_clients(
+        hass,
+        mock_api_client,
+        [{"mac": "CC-00-00-00-00-02", "active": True, "wireless": False, "ssid": ""}],
+    )
+    assert clients[0]["ssid"] is None
+    assert clients[0]["activity"] is None
+    assert clients[0]["upload_activity"] is None

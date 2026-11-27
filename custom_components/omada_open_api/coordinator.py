@@ -355,8 +355,8 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         attribution on client-counting sensors.
 
         Returns:
-            List of client dicts with name, mac, ip, wireless, and
-            connected device MAC fields.
+            List of client dicts with name, mac, ip, wireless, connected
+            device MAC, SSID, and download/upload activity fields.
 
         """
         all_clients: list[dict[str, Any]] = []
@@ -388,6 +388,9 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "ap_mac": client.get("apMac"),
                             "switch_mac": client.get("switchMac"),
                             "gateway_mac": client.get("gatewayMac"),
+                            "ssid": client.get("ssid") or None,
+                            "activity": client.get("activity"),
+                            "upload_activity": client.get("uploadActivity"),
                         }
                     )
                 total = result.get("totalRows", 0)
