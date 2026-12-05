@@ -45,6 +45,8 @@ class OmadaBinarySensorEntityDescription(BinarySensorEntityDescription):
 
     value_fn: Callable[[dict[str, Any]], bool]
     available_fn: Callable[[dict[str, Any]], bool] = lambda device: True
+    applicable_types: tuple[str, ...] | None = None
+    applicable_fn: Callable[[dict[str, Any]], bool] | None = None
 
 
 DEVICE_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
@@ -56,7 +58,32 @@ DEVICE_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
         icon=ICON_STATUS,
         value_fn=lambda device: device.get("status") == 1,
     ),
+    # On while an AP serves no client on the configured IoT SSID.  An
+    # offline AP makes it unavailable, so only the status sensor reports it.
+    OmadaBinarySensorEntityDescription(
+        key="iot_ssid_no_clients",
+        translation_key="iot_ssid_no_clients",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        value_fn=lambda device: not device.get("iot_ssid_clients"),
+        available_fn=lambda device: device.get("status") == 1,
+        applicable_types=("ap",),
+        applicable_fn=lambda device: "iot_ssid" in device,
+    ),
 )
+
+
+def device_binary_sensor_applies(
+    description: OmadaBinarySensorEntityDescription, device: dict[str, Any]
+) -> bool:
+    """Return True when a device binary sensor belongs on this device."""
+    device_type = str(device.get("type", "")).lower()
+    if (
+        description.applicable_types is not None
+        and device_type not in description.applicable_types
+    ):
+        return False
+    return description.applicable_fn is None or description.applicable_fn(device)
+
 
 CLIENT_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
     OmadaBinarySensorEntityDescription(
@@ -164,6 +191,9 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
                     )
                     for c, mac in new_device_list
                     for description in DEVICE_BINARY_SENSORS
+                    if device_binary_sensor_applies(
+                        description, c.data.get("devices", {}).get(mac, {})
+                    )
                 )
 
             # WAN port binary sensors for gateway devices.

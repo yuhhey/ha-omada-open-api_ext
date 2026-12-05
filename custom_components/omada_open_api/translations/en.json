@@ -165,7 +165,8 @@
                     "device_entity_settings": "Device Entity Settings",
                     "client_entity_settings": "Client Entity Settings",
                     "site_entity_settings": "Site Entity Settings",
-                    "gateway_entity_settings": "Gateway Entity Settings"
+                    "gateway_entity_settings": "Gateway Entity Settings",
+                    "iot_ssid": "IoT SSID"
                 }
             },
             "client_selection": {
@@ -238,6 +239,16 @@
                 "data": {
                     "enable_vpn_sensors": "VPN monitoring sensors (tunnels and peers)",
                     "enable_wan_speed_test": "WAN speed test (trigger button, results, and running status)"
+                }
+            },
+            "iot_ssid": {
+                "title": "IoT SSID",
+                "description": "Choose the SSID your smart-home devices use. Each access point then gets a sensor counting its clients on that SSID and a problem sensor that turns on while the access point serves none of them. Choose the empty entry to turn this off. The list shows the SSIDs of the loaded sites.",
+                "data": {
+                    "iot_ssid": "IoT SSID"
+                },
+                "data_description": {
+                    "iot_ssid": "Every access point is expected to have at least one client on this SSID."
                 }
             }
         },
@@ -543,6 +554,9 @@
             },
             "wan_speed_test_last_test": {
                 "name": "{port_name} speed test last test"
+            },
+            "iot_ssid_clients": {
+                "name": "IoT SSID clients"
             }
         },
         "binary_sensor": {
@@ -591,6 +605,9 @@
                     "off": "Disconnected",
                     "on": "Connected"
                 }
+            },
+            "iot_ssid_no_clients": {
+                "name": "No IoT SSID clients"
             }
         },
         "switch": {

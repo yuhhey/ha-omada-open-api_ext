@@ -42,6 +42,7 @@ from .const import (
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     CONF_ENABLE_WAN_SPEED_TEST,
+    CONF_IOT_SSID,
     CONF_OMADA_ID,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -542,6 +543,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
             site_name=site_name,
             scan_interval=device_interval,
             enable_vpn_status=entry.options.get(CONF_ENABLE_VPN_SENSORS, True),
+            iot_ssid=entry.options.get(CONF_IOT_SSID) or None,
         )
 
         # Perform initial data fetch

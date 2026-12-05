@@ -283,3 +283,45 @@ def test_assign_clients_stamps_device_name() -> None:
     assert by_name["Wired Desktop"]["device_name"] == "Core Switch"
     assert by_name["Gateway Client"]["device_name"] == "Main Gateway"
     assert "device_name" not in by_name["Orphan Client"]
+
+
+def _iot_devices() -> dict[str, Any]:
+    """Return an AP and a switch with clients on two SSIDs and a wire."""
+    devices: dict[str, Any] = {
+        "AP-MAC-01": {
+            "name": "Office AP",
+            "type": "ap",
+            "connected_clients": [
+                {"name": "Plug", "wireless": True, "ssid": "IoT"},
+                {"name": "Phone", "wireless": True, "ssid": "Home"},
+            ],
+        },
+        "SW-MAC-01": {
+            "name": "Core Switch",
+            "type": "switch",
+            "connected_clients": [{"name": "Desktop", "wireless": False}],
+        },
+    }
+    return devices
+
+
+def test_stamp_iot_ssid_clients_on_aps() -> None:
+    """Test that APs get the IoT SSID and only its clients."""
+    devices = _iot_devices()
+
+    OmadaSiteCoordinator._stamp_iot_ssid_clients(devices, "IoT")
+
+    ap = devices["AP-MAC-01"]
+    assert ap["iot_ssid"] == "IoT"
+    assert [c["name"] for c in ap["iot_ssid_clients"]] == ["Plug"]
+    assert "iot_ssid" not in devices["SW-MAC-01"]
+
+
+def test_stamp_iot_ssid_clients_without_ssid() -> None:
+    """Test that nothing is stamped while no IoT SSID is configured."""
+    devices = _iot_devices()
+
+    OmadaSiteCoordinator._stamp_iot_ssid_clients(devices, None)
+
+    assert "iot_ssid" not in devices["AP-MAC-01"]
+    assert "iot_ssid_clients" not in devices["AP-MAC-01"]

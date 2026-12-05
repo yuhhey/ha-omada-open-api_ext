@@ -45,6 +45,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         site_name: str,
         scan_interval: int = DEFAULT_DEVICE_SCAN_INTERVAL,
         enable_vpn_status: bool = True,
+        iot_ssid: str | None = None,
     ) -> None:
         """Initialize the coordinator.
 
@@ -55,6 +56,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             site_name: Site name for logging
             scan_interval: Update interval in seconds
             enable_vpn_status: Whether to poll optional VPN status endpoints
+            iot_ssid: SSID whose clients every AP is expected to serve, or None
 
         """
         super().__init__(
@@ -67,6 +69,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.site_id = site_id
         self.site_name = site_name
         self._enable_vpn_status = enable_vpn_status
+        self.iot_ssid = iot_ssid
 
         # Firmware info cache — checked less frequently than device data.
         self._firmware_info: dict[str, dict[str, Any]] = {}
@@ -189,6 +192,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Fetch all active clients and map them to devices
             all_clients = await self._fetch_site_clients()
             self._assign_clients_to_devices(devices, all_clients)
+            self._stamp_iot_ssid_clients(devices, self.iot_ssid)
 
             # Stamp has_wired_ports flag for switches (confirmed via API) and gateways.
             await self._stamp_wired_ports_flags(devices)
@@ -453,6 +457,34 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if parent in devices:
                 client["device_name"] = devices[parent].get("name")
                 devices[parent]["connected_clients"].append(client)
+
+    @staticmethod
+    def _stamp_iot_ssid_clients(
+        devices: dict[str, dict[str, Any]],
+        iot_ssid: str | None,
+    ) -> None:
+        """Record each AP's clients on the IoT SSID.
+
+        Smart-home devices usually stay on the AP they first joined, so an
+        AP without any client on the IoT SSID points to a radio or SSID
+        problem rather than to an empty room.
+
+        Args:
+            devices: Processed devices dict keyed by MAC, clients assigned.
+            iot_ssid: Name of the IoT SSID, or None when none is configured.
+
+        """
+        if not iot_ssid:
+            return
+        for dev in devices.values():
+            if str(dev.get("type", "")).lower() != "ap":
+                continue
+            dev["iot_ssid"] = iot_ssid
+            dev["iot_ssid_clients"] = [
+                c
+                for c in dev.get("connected_clients", [])
+                if c.get("wireless") and c.get("ssid") == iot_ssid
+            ]
 
     async def _merge_uplink_info(
         self,

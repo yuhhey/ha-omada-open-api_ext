@@ -204,6 +204,7 @@ combination.
 | Sensor | `sensor.office_ap_clients_2_4_ghz`, `sensor.office_ap_tx_utilization_2_4_ghz` | Per-band client counts (with the same `clients` attribute) and TX/RX/interference/busy utilization for supported 2.4, 5, 5-2, and 6 GHz radios; utilization entities are disabled by default |
 | Sensor | `sensor.main_switch_poe_power_used`, `sensor.main_switch_port_3_poe_power` | PoE budget, used, remaining, and per-port power |
 | Binary Sensor | `binary_sensor.office_ap_status` | Online/offline connectivity |
+| Sensor, Binary Sensor | `sensor.office_ap_iot_ssid_clients`, `binary_sensor.office_ap_no_iot_ssid_clients` | Clients on the configured IoT SSID and a problem sensor for an access point without any; only with **Options → IoT SSID** set |
 | Device Tracker | `device_tracker.office_ap` | Infrastructure-device presence |
 | Switch | `switch.main_switch_port_3_poe` | Per-port PoE control |
 | Switch | `switch.office_ap_led`, `switch.office_ap_5_ghz_radio` | Per-AP LED and radio-band controls |
@@ -496,6 +497,12 @@ from being created.
 |---|---|---|
 | **VPN monitoring sensors** | Enabled | Creates one primary connection binary sensor for every site-to-site, VPN server, and VPN client tunnel. Tunnel peer/client telemetry is available as diagnostic entities. A VPN client exposes its own traffic, remote IP, and connection-time diagnostics rather than misleading peer counts. |
 | **WAN speed test** | Enabled | Creates a **Run speed test** button, a **Speed test running** binary sensor, and diagnostic download, upload, latency, and last-test-result sensors for each WAN port supported by the gateway. Run the button from the device page or dashboard; the running entity is on while Omada reports the test in progress. |
+
+### IoT SSID
+
+| Parameter | Default | Description |
+|---|---|---|
+| **IoT SSID** | — (off) | Dropdown of the loaded sites' SSIDs. Pick the SSID your smart-home devices use, and every access point gets an **IoT SSID clients** sensor (count, with a `clients` attribute and the `ssid`) and a **No IoT SSID clients** problem binary sensor. The problem sensor is on while the access point serves no client on that SSID, and unavailable while the access point itself is offline, so the status sensor alone reports that. Choose the empty entry to turn the entities off. |
 
 Saving an option reloads the integration. Disabled VPN and WAN speed-test
 features neither create entities nor poll their optional API endpoints.

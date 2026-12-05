@@ -266,6 +266,20 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         },
     ),
     OmadaSensorEntityDescription(
+        key="iot_ssid_clients",
+        translation_key="iot_ssid_clients",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: len(device.get("iot_ssid_clients", [])),
+        attrs_fn=lambda device: {
+            "ssid": device.get("iot_ssid"),
+            "clients": [
+                _device_client_entry(c) for c in device.get("iot_ssid_clients", [])
+            ],
+        },
+        applicable_types=("ap",),
+        applicable_fn=lambda d: "iot_ssid" in d,
+    ),
+    OmadaSensorEntityDescription(
         key="uptime",
         translation_key="uptime",
         name="Uptime",

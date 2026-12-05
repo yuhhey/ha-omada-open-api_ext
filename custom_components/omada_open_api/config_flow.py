@@ -48,6 +48,7 @@ from .const import (
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     CONF_ENABLE_WAN_SPEED_TEST,
+    CONF_IOT_SSID,
     CONF_OMADA_ID,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -1600,6 +1601,7 @@ class OmadaOptionsFlowHandler(OptionsFlow):
                 "client_entity_settings",
                 "site_entity_settings",
                 "gateway_entity_settings",
+                "iot_ssid",
             ],
         )
 
@@ -1807,6 +1809,49 @@ class OmadaOptionsFlowHandler(OptionsFlow):
             step_id="site_entity_settings",
             data_schema=data_schema,
         )
+
+    async def async_step_iot_ssid(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the SSID whose clients every AP is expected to serve.
+
+        The choices come from the SSIDs of the loaded sites; the empty choice
+        turns the IoT SSID entities off.
+        """
+        opts = self.config_entry.options
+        current = opts.get(CONF_IOT_SSID) or ""
+
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={**opts, CONF_IOT_SSID: user_input.get(CONF_IOT_SSID, "")},
+            )
+
+        names: set[str] = set()
+        runtime_data = getattr(self.config_entry, "runtime_data", None)
+        if runtime_data is not None:
+            for coordinator in runtime_data.coordinators.values():
+                data = coordinator.data or {}
+                names.update(s["name"] for s in data.get("ssids", []) if s.get("name"))
+        if current:
+            # Keep a stored SSID selectable even if it is gone or renamed.
+            names.add(current)
+
+        options = [SelectOptionDict(value="", label="—")] + [
+            SelectOptionDict(value=name, label=name) for name in sorted(names)
+        ]
+        data_schema = vol.Schema(
+            {
+                vol.Optional(CONF_IOT_SSID, default=current): SelectSelector(
+                    SelectSelectorConfig(
+                        options=options,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+
+        return self.async_show_form(step_id="iot_ssid", data_schema=data_schema)
 
     async def async_step_update_intervals(
         self, user_input: dict[str, Any] | None = None

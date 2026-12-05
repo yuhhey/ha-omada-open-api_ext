@@ -782,3 +782,39 @@ async def test_band_client_attrs_include_ssid(hass: HomeAssistant) -> None:
             "band": "2.4 GHz",
         }
     ]
+
+
+# ---------------------------------------------------------------------------
+# IoT SSID clients per AP
+# ---------------------------------------------------------------------------
+
+
+async def test_iot_ssid_clients_sensor(hass: HomeAssistant) -> None:
+    """Test the IoT SSID sensor counts and lists the AP's IoT SSID clients."""
+    data = process_device(SAMPLE_DEVICE_AP)
+    data["iot_ssid"] = "IoT"
+    data["iot_ssid_clients"] = _SSID_BAND_CLIENTS[:1]
+    sensor = _create_device_sensor(hass, AP_MAC, {AP_MAC: data}, "iot_ssid_clients")
+    assert sensor.native_value == 1
+    assert sensor.translation_key == "iot_ssid_clients"
+    assert sensor.extra_state_attributes == {
+        "ssid": "IoT",
+        "clients": [
+            {
+                "name": "Sensor",
+                "mac": "CC:00:00:00:00:11",
+                "ip": "10.0.0.11",
+                "ssid": "IoT",
+                "band": "2.4 GHz",
+            }
+        ],
+    }
+
+
+def test_iot_ssid_clients_applicable_only_with_iot_ssid() -> None:
+    """Test the IoT SSID sensor exists only for APs with an IoT SSID set."""
+    desc = next(d for d in DEVICE_SENSORS if d.key == "iot_ssid_clients")
+    assert desc.applicable_types == ("ap",)
+    assert desc.applicable_fn is not None
+    assert desc.applicable_fn({"type": "ap", "iot_ssid": "IoT"}) is True
+    assert desc.applicable_fn({"type": "ap"}) is False
