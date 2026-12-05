@@ -428,3 +428,41 @@ async def test_ssid_without_id_is_skipped(hass: HomeAssistant) -> None:
     """Test that an SSID record without an ID creates no sensors."""
     sensors = _ssid_sensors(hass, _ssid_data(ssids=[{"name": "NoId"}]))
     assert sensors == {}
+
+
+async def test_ssid_clients_sensor_lists_clients(hass: HomeAssistant) -> None:
+    """Test the SSID clients sensor lists its clients with AP and band."""
+    clients = [
+        {
+            "name": "Sensor",
+            "mac": "CC:00:00:00:00:21",
+            "ip": "10.0.0.21",
+            "wireless": True,
+            "ssid": "IoT",
+            "radio_id": 0,
+            "device_name": "Hall AP",
+        },
+        {
+            "name": "Phone",
+            "mac": "CC:00:00:00:00:22",
+            "ip": "10.0.0.22",
+            "wireless": True,
+            "ssid": "Home",
+            "radio_id": 1,
+            "device_name": "Hall AP",
+        },
+    ]
+    sensors = _ssid_sensors(hass, _ssid_data(all_clients=clients))
+    attrs = sensors[_uid("ssid-iot", "clients")].extra_state_attributes
+    assert attrs == {
+        "clients": [
+            {
+                "name": "Sensor",
+                "mac": "CC:00:00:00:00:21",
+                "ip": "10.0.0.21",
+                "ap": "Hall AP",
+                "band": "2.4 GHz",
+            }
+        ]
+    }
+    assert sensors[_uid("ssid-iot", "download")].extra_state_attributes is None

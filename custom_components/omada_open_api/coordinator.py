@@ -451,6 +451,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
 
             if parent in devices:
+                client["device_name"] = devices[parent].get("name")
                 devices[parent]["connected_clients"].append(client)
 
     async def _merge_uplink_info(

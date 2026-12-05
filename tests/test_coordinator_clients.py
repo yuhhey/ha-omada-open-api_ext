@@ -269,3 +269,17 @@ async def test_all_clients_missing_ssid_and_activity_are_none(
     assert clients[0]["ssid"] is None
     assert clients[0]["activity"] is None
     assert clients[0]["upload_activity"] is None
+
+
+def test_assign_clients_stamps_device_name() -> None:
+    """Test that each assigned client records its parent device's name."""
+    devices = _make_devices()
+    clients = _make_clients()
+
+    OmadaSiteCoordinator._assign_clients_to_devices(devices, clients)
+
+    by_name = {c["name"]: c for c in clients}
+    assert by_name["WiFi Laptop"]["device_name"] == "Office AP"
+    assert by_name["Wired Desktop"]["device_name"] == "Core Switch"
+    assert by_name["Gateway Client"]["device_name"] == "Main Gateway"
+    assert "device_name" not in by_name["Orphan Client"]

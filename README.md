@@ -198,10 +198,10 @@ combination.
 
 | Platform | Examples | Description |
 |---|---|---|
-| Sensor | `sensor.office_ap_connected_clients`, `sensor.office_ap_guest_clients` | Total, wired, wireless, and guest client counts where the device reports them |
+| Sensor | `sensor.office_ap_connected_clients`, `sensor.office_ap_guest_clients` | Total, wired, wireless, and guest client counts where the device reports them. A `clients` attribute lists each client's `name`, `mac`, and `ip`; wireless clients also carry their `ssid` and `band` (for example `2.4 GHz`) |
 | Sensor | `sensor.office_ap_uptime`, `sensor.office_ap_cpu_utilization`, `sensor.office_ap_memory_utilization` | Device diagnostics, including type, tag, detail status, IP/IPv6, uplink, link speed, and temperature when available |
 | Sensor | `sensor.office_ap_daily_download`, `sensor.office_ap_daily_upload` | Daily device traffic totals; APs also expose live RX/TX activity |
-| Sensor | `sensor.office_ap_clients_2_4_ghz`, `sensor.office_ap_tx_utilization_2_4_ghz` | Per-band client counts and TX/RX/interference/busy utilization for supported 2.4, 5, 5-2, and 6 GHz radios; utilization entities are disabled by default |
+| Sensor | `sensor.office_ap_clients_2_4_ghz`, `sensor.office_ap_tx_utilization_2_4_ghz` | Per-band client counts (with the same `clients` attribute) and TX/RX/interference/busy utilization for supported 2.4, 5, 5-2, and 6 GHz radios; utilization entities are disabled by default |
 | Sensor | `sensor.main_switch_poe_power_used`, `sensor.main_switch_port_3_poe_power` | PoE budget, used, remaining, and per-port power |
 | Binary Sensor | `binary_sensor.office_ap_status` | Online/offline connectivity |
 | Device Tracker | `device_tracker.office_ap` | Infrastructure-device presence |
@@ -217,7 +217,7 @@ combination.
 |---|---|---|
 | Sensor | `sensor.home_total_clients` | Total, wired, wireless, and guest clients across the site |
 | Sensor | `sensor.home_poe_consumption` | Aggregate PoE consumption |
-| Sensor | `sensor.home_<ssid>_clients` | Active clients connected to one SSID (one per SSID, created as SSIDs appear) |
+| Sensor | `sensor.home_<ssid>_clients` | Active clients connected to one SSID (one per SSID, created as SSIDs appear). A `clients` attribute lists each client's `name`, `mac`, `ip`, the `ap` it is connected to, and its `band` |
 | Sensor | `sensor.home_<ssid>_download` / `_upload` | Summed client activity on that SSID; native B/s, shown in Mbit/s. Keyed by SSID ID, so renaming an SSID keeps history; a removed SSID becomes unavailable |
 | Sensor | `sensor.home_wired_download` / `_upload` | Summed activity of all wired clients |
 | Switch | `switch.home_led` | Site-wide device LED control |
