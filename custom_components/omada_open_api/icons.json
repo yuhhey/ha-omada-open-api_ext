@@ -282,6 +282,9 @@
             },
             "vpn_client_connected_since": {
                 "default": "mdi:clock-start"
+            },
+            "iot_ssid_clients": {
+                "default": "mdi:home-automation"
             }
         },
         "binary_sensor": {
@@ -313,6 +316,12 @@
                 "default": "mdi:hub",
                 "state": {
                     "off": "mdi:hub-outline"
+                }
+            },
+            "iot_ssid_no_clients": {
+                "default": "mdi:home-automation",
+                "state": {
+                    "on": "mdi:wifi-alert"
                 }
             }
         },

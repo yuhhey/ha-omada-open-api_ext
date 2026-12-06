@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 from custom_components.omada_open_api.binary_sensor import (
     DEVICE_BINARY_SENSORS,
     OmadaDeviceBinarySensor,
+    device_binary_sensor_applies,
 )
 from custom_components.omada_open_api.const import DOMAIN
 from custom_components.omada_open_api.coordinator import OmadaSiteCoordinator
@@ -146,3 +147,54 @@ async def test_binary_sensor_coordinator_failure(hass: HomeAssistant) -> None:
     sensor = _create_device_binary_sensor(hass, AP_MAC, {AP_MAC: data}, "status")
     sensor.coordinator.last_update_success = False
     assert sensor.available is False
+
+
+# ---------------------------------------------------------------------------
+# IoT SSID without clients
+# ---------------------------------------------------------------------------
+
+
+def _iot_ap(status: int, clients: list[dict]) -> dict:
+    """Return processed AP data with an IoT SSID and its clients."""
+    ap = dict(SAMPLE_DEVICE_AP)
+    ap["status"] = status
+    data = process_device(ap)
+    data["iot_ssid"] = "IoT"
+    data["iot_ssid_clients"] = clients
+    return data
+
+
+async def test_iot_ssid_no_clients_on_when_empty(hass: HomeAssistant) -> None:
+    """Test the problem sensor is on while the AP has no IoT SSID client."""
+    data = _iot_ap(1, [])
+    sensor = _create_device_binary_sensor(
+        hass, AP_MAC, {AP_MAC: data}, "iot_ssid_no_clients"
+    )
+    assert sensor.is_on is True
+    assert sensor.device_class == "problem"
+    sensor.coordinator.data = _build_coordinator_data(
+        {AP_MAC: _iot_ap(1, [{"name": "Plug"}])}
+    )
+    assert sensor.is_on is False
+
+
+async def test_iot_ssid_no_clients_unavailable_when_ap_offline(
+    hass: HomeAssistant,
+) -> None:
+    """Test an offline AP does not raise a second, IoT-specific problem."""
+    data = _iot_ap(0, [])
+    sensor = _create_device_binary_sensor(
+        hass, AP_MAC, {AP_MAC: data}, "iot_ssid_no_clients"
+    )
+    sensor.coordinator.last_update_success = True
+    assert sensor.available is False
+
+
+def test_device_binary_sensor_applicability() -> None:
+    """Test the IoT SSID sensor applies only to APs with an IoT SSID."""
+    iot = next(d for d in DEVICE_BINARY_SENSORS if d.key == "iot_ssid_no_clients")
+    status = next(d for d in DEVICE_BINARY_SENSORS if d.key == "status")
+    assert device_binary_sensor_applies(iot, {"type": "ap", "iot_ssid": "IoT"})
+    assert not device_binary_sensor_applies(iot, {"type": "ap"})
+    assert not device_binary_sensor_applies(iot, {"type": "switch", "iot_ssid": "x"})
+    assert device_binary_sensor_applies(status, {"type": "switch"})

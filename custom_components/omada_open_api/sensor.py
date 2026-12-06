@@ -165,6 +165,39 @@ class OmadaSensorEntityDescription(SensorEntityDescription):
     applicable_fn: Callable[[dict[str, Any]], bool] | None = None
 
 
+# Radio ID to the band name shown in client list attributes.
+_RADIO_BAND_NAMES: dict[int, str] = {
+    0: "2.4 GHz",
+    1: "5 GHz",
+    2: "5 GHz-2",
+    3: "6 GHz",
+}
+
+
+def _band_name(radio_id: Any) -> str | None:
+    """Return the band name of a radio ID, or None when it is unknown."""
+    if not isinstance(radio_id, int):
+        return None
+    return _RADIO_BAND_NAMES.get(radio_id)
+
+
+def _device_client_entry(client: dict[str, Any]) -> dict[str, Any]:
+    """Format one client of a device's client list attribute.
+
+    Wireless clients also carry their SSID and band, so a dashboard can
+    group a device's clients without extra entities.
+    """
+    entry: dict[str, Any] = {
+        "name": client["name"],
+        "mac": client["mac"],
+        "ip": client["ip"],
+    }
+    if client.get("wireless"):
+        entry["ssid"] = client.get("ssid")
+        entry["band"] = _band_name(client.get("radio_id"))
+    return entry
+
+
 DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
     OmadaSensorEntityDescription(
         key="client_num",
@@ -175,8 +208,7 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         value_fn=lambda device: len(device.get("connected_clients", [])),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
-                for c in device.get("connected_clients", [])
+                _device_client_entry(c) for c in device.get("connected_clients", [])
             ]
         },
     ),
@@ -191,7 +223,7 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         ),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if not c.get("wireless")
             ]
@@ -209,7 +241,7 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         ),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if c.get("wireless")
             ]
@@ -227,11 +259,25 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         ),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if c.get("guest")
             ]
         },
+    ),
+    OmadaSensorEntityDescription(
+        key="iot_ssid_clients",
+        translation_key="iot_ssid_clients",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: len(device.get("iot_ssid_clients", [])),
+        attrs_fn=lambda device: {
+            "ssid": device.get("iot_ssid"),
+            "clients": [
+                _device_client_entry(c) for c in device.get("iot_ssid_clients", [])
+            ],
+        },
+        applicable_types=("ap",),
+        applicable_fn=lambda d: "iot_ssid" in d,
     ),
     OmadaSensorEntityDescription(
         key="uptime",
@@ -418,7 +464,7 @@ def _band_clients_attrs(
     def _attrs(device: dict[str, Any]) -> dict[str, Any] | None:
         return {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if c.get("wireless") and c.get("radio_id") == radio_id
             ]
@@ -1436,6 +1482,23 @@ class OmadaSiteSsidSensorEntityDescription(SensorEntityDescription):
     """Describes a per-SSID site sensor aggregated over the SSID's clients."""
 
     value_fn: Callable[[list[dict[str, Any]]], StateType]
+    attrs_fn: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None
+
+
+def _ssid_client_list_attrs(clients: list[dict[str, Any]]) -> dict[str, Any]:
+    """Format an SSID's clients with the AP and band they are connected to."""
+    return {
+        "clients": [
+            {
+                "name": c["name"],
+                "mac": c["mac"],
+                "ip": c["ip"],
+                "ap": c.get("device_name"),
+                "band": _band_name(c.get("radio_id")),
+            }
+            for c in clients
+        ]
+    }
 
 
 # Client activity is reported in bytes per second (checked against the
@@ -1448,6 +1511,7 @@ SSID_SENSORS: tuple[OmadaSiteSsidSensorEntityDescription, ...] = (
         icon=ICON_CLIENTS,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=len,
+        attrs_fn=_ssid_client_list_attrs,
     ),
     OmadaSiteSsidSensorEntityDescription(
         key="download",
@@ -2161,18 +2225,32 @@ class OmadaSiteSsidSensor(OmadaEntity[OmadaSiteCoordinator], SensorEntity):
                 return cast("str | None", ssid.get("name"))
         return None
 
-    @property
-    def native_value(self) -> StateType:
-        """Return the aggregated value for the SSID's clients."""
+    def _clients(self) -> list[dict[str, Any]] | None:
+        """Return the SSID's clients, or None when the SSID no longer exists."""
         name = self._ssid_name()
         if name is None:
             return None
-        clients = [
+        return [
             c
             for c in self.coordinator.data.get("all_clients", [])
             if c.get("ssid") == name
         ]
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the aggregated value for the SSID's clients."""
+        clients = self._clients()
+        if clients is None:
+            return None
         return self.entity_description.value_fn(clients)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the SSID's client list, for the sensors that carry one."""
+        clients = self._clients()
+        if self.entity_description.attrs_fn is None or clients is None:
+            return None
+        return self.entity_description.attrs_fn(clients)
 
     @property
     def available(self) -> bool:
