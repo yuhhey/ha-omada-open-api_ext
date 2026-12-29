@@ -1,4 +1,4 @@
-"""Client-action service calls: block/unblock, rate limiting, and a raw snapshot.
+"""Client-action service calls: block/unblock, rate limiting, tracking, snapshot.
 
 These act on `runtime_data.api_client` directly rather than on an entity, so
 they also reach clients the user hasn't selected for entity creation
@@ -17,11 +17,12 @@ from homeassistant.helpers import config_validation as cv
 import voluptuous as vol
 
 from .api import OmadaApiError
-from .clients import process_client
-from .const import DOMAIN
+from .clients import normalize_client_mac, process_client
+from .const import CONF_SELECTED_CLIENTS, DOMAIN
 from .types import OmadaRuntimeData
 
 if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,6 +32,8 @@ SERVICE_UNBLOCK_CLIENT = "unblock_client"
 SERVICE_SET_CLIENT_RATE_LIMIT = "set_client_rate_limit"
 SERVICE_CLEAR_CLIENT_RATE_LIMIT = "clear_client_rate_limit"
 SERVICE_GET_CLIENT_SNAPSHOT = "get_client_snapshot"
+SERVICE_TRACK_CLIENT = "track_client"
+SERVICE_UNTRACK_CLIENT = "untrack_client"
 
 ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 ATTR_SITE_ID = "site_id"
@@ -61,12 +64,18 @@ _SET_CLIENT_RATE_LIMIT_SCHEMA = vol.Schema(
 )
 _CLEAR_CLIENT_RATE_LIMIT_SCHEMA = vol.Schema(_CLIENT_TARGET_FIELDS)
 _GET_CLIENT_SNAPSHOT_SCHEMA = vol.Schema(_SITE_TARGET_FIELDS)
+_TRACKING_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_MAC): cv.string,
+    }
+)
+
+_MAC_HEX_LENGTH = 12
 
 
-def _resolve_runtime_data(
-    hass: HomeAssistant, config_entry_id: str
-) -> OmadaRuntimeData:
-    """Return the runtime data for a config entry, or raise a translated error."""
+def _resolve_entry(hass: HomeAssistant, config_entry_id: str) -> ConfigEntry:
+    """Return this integration's config entry, or raise a translated error."""
     entry = hass.config_entries.async_get_entry(config_entry_id)
     if entry is None or entry.domain != DOMAIN:
         raise ServiceValidationError(
@@ -74,6 +83,14 @@ def _resolve_runtime_data(
             translation_key="config_entry_not_found",
             translation_placeholders={"config_entry_id": config_entry_id},
         )
+    return entry
+
+
+def _resolve_runtime_data(
+    hass: HomeAssistant, config_entry_id: str
+) -> OmadaRuntimeData:
+    """Return the runtime data for a config entry, or raise a translated error."""
+    entry = _resolve_entry(hass, config_entry_id)
     runtime_data = getattr(entry, "runtime_data", None)
     if not isinstance(runtime_data, OmadaRuntimeData):
         raise ServiceValidationError(
@@ -133,6 +150,42 @@ async def _async_fetch_all_clients(
         if not data or not isinstance(total_rows, int) or len(rows) >= total_rows:
             return rows
         page += 1
+
+
+def _omada_mac(mac: str) -> str:
+    """Return ``mac`` in Omada's ``AA-BB-CC-DD-EE-FF`` form, or raise."""
+    normalized = normalize_client_mac(mac.strip())
+    if len(normalized) != _MAC_HEX_LENGTH or any(
+        char not in "0123456789ABCDEF" for char in normalized
+    ):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_mac",
+            translation_placeholders={"mac": mac},
+        )
+    return "-".join(normalized[i : i + 2] for i in range(0, _MAC_HEX_LENGTH, 2))
+
+
+async def _set_client_tracked(
+    hass: HomeAssistant, call: ServiceCall, *, tracked: bool
+) -> None:
+    """Add or remove a MAC in the entry's selected clients.
+
+    Updating the options triggers the entry's update listener, which creates
+    (or removes) the client's device and entities on reload.
+    """
+    entry = _resolve_entry(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+    mac = _omada_mac(call.data[ATTR_MAC])
+    target = normalize_client_mac(mac)
+    selected: list[str] = list(entry.options.get(CONF_SELECTED_CLIENTS, []))
+    remaining = [m for m in selected if normalize_client_mac(m) != target]
+    is_tracked = len(remaining) != len(selected)
+    if tracked == is_tracked:
+        return
+    new_selected = [*selected, mac] if tracked else remaining
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_SELECTED_CLIENTS: new_selected}
+    )
 
 
 async def _handle_block_client(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -197,6 +250,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
     async def get_client_snapshot(call: ServiceCall) -> ServiceResponse:
         return await _handle_get_client_snapshot(hass, call)
 
+    async def track_client(call: ServiceCall) -> None:
+        await _set_client_tracked(hass, call, tracked=True)
+
+    async def untrack_client(call: ServiceCall) -> None:
+        await _set_client_tracked(hass, call, tracked=False)
+
     hass.services.async_register(
         DOMAIN, SERVICE_BLOCK_CLIENT, block_client, schema=_BLOCK_CLIENT_SCHEMA
     )
@@ -221,4 +280,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         get_client_snapshot,
         schema=_GET_CLIENT_SNAPSHOT_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_TRACK_CLIENT, track_client, schema=_TRACKING_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_UNTRACK_CLIENT, untrack_client, schema=_TRACKING_SCHEMA
     )

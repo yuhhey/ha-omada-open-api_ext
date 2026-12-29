@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import OmadaApiClient, OmadaApiError
-from .clients import process_client
+from .clients import is_rate_limited, process_client
 from .const import (
     DEFAULT_DEVICE_SCAN_INTERVAL,
     DEFAULT_FIRMWARE_CHECK_INTERVAL,
@@ -45,6 +45,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         site_name: str,
         scan_interval: int = DEFAULT_DEVICE_SCAN_INTERVAL,
         enable_vpn_status: bool = True,
+        iot_ssid: str | None = None,
     ) -> None:
         """Initialize the coordinator.
 
@@ -55,6 +56,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             site_name: Site name for logging
             scan_interval: Update interval in seconds
             enable_vpn_status: Whether to poll optional VPN status endpoints
+            iot_ssid: SSID whose clients every AP is expected to serve, or None
 
         """
         super().__init__(
@@ -67,6 +69,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.site_id = site_id
         self.site_name = site_name
         self._enable_vpn_status = enable_vpn_status
+        self.iot_ssid = iot_ssid
 
         # Firmware info cache — checked less frequently than device data.
         self._firmware_info: dict[str, dict[str, Any]] = {}
@@ -189,6 +192,7 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Fetch all active clients and map them to devices
             all_clients = await self._fetch_site_clients()
             self._assign_clients_to_devices(devices, all_clients)
+            self._stamp_iot_ssid_clients(devices, self.iot_ssid)
 
             # Stamp has_wired_ports flag for switches (confirmed via API) and gateways.
             await self._stamp_wired_ports_flags(devices)
@@ -355,8 +359,8 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         attribution on client-counting sensors.
 
         Returns:
-            List of client dicts with name, mac, ip, wireless, and
-            connected device MAC fields.
+            List of client dicts with name, mac, ip, wireless, connected
+            device MAC, SSID, and download/upload activity fields.
 
         """
         all_clients: list[dict[str, Any]] = []
@@ -388,6 +392,9 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "ap_mac": client.get("apMac"),
                             "switch_mac": client.get("switchMac"),
                             "gateway_mac": client.get("gatewayMac"),
+                            "ssid": client.get("ssid") or None,
+                            "activity": client.get("activity"),
+                            "upload_activity": client.get("uploadActivity"),
                         }
                     )
                 total = result.get("totalRows", 0)
@@ -448,7 +455,36 @@ class OmadaSiteCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
 
             if parent in devices:
+                client["device_name"] = devices[parent].get("name")
                 devices[parent]["connected_clients"].append(client)
+
+    @staticmethod
+    def _stamp_iot_ssid_clients(
+        devices: dict[str, dict[str, Any]],
+        iot_ssid: str | None,
+    ) -> None:
+        """Record each AP's clients on the IoT SSID.
+
+        Smart-home devices usually stay on the AP they first joined, so an
+        AP without any client on the IoT SSID points to a radio or SSID
+        problem rather than to an empty room.
+
+        Args:
+            devices: Processed devices dict keyed by MAC, clients assigned.
+            iot_ssid: Name of the IoT SSID, or None when none is configured.
+
+        """
+        if not iot_ssid:
+            return
+        for dev in devices.values():
+            if str(dev.get("type", "")).lower() != "ap":
+                continue
+            dev["iot_ssid"] = iot_ssid
+            dev["iot_ssid_clients"] = [
+                c
+                for c in dev.get("connected_clients", [])
+                if c.get("wireless") and c.get("ssid") == iot_ssid
+            ]
 
     async def _merge_uplink_info(
         self,
@@ -1100,6 +1136,12 @@ class OmadaWanSpeedTestCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "activePortResults": active_result.get("portSpeedResults", []),
             }
         except OmadaApiError as err:
+            if err.status_code == 404:
+                # Gateway or controller does not expose speed tests.
+                _LOGGER.debug(
+                    "WAN speed test not supported for gateway %s", self.gateway_mac
+                )
+                return {"ports": [], "portSpeedResults": [], "activePortResults": []}
             raise UpdateFailed(
                 f"Error fetching WAN speed-test result for gateway {self.gateway_mac}: {err}"
             ) from err
@@ -1180,6 +1222,16 @@ class OmadaClientCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if processed.get("active"):
                         self.last_seen[mac] = now
 
+            # The list endpoint never reports rateLimit, so read it from each
+            # selected client's detail; a failed read leaves it unknown.
+            rate_limits = await asyncio.gather(
+                *(self._async_read_rate_limited(mac) for mac in clients_by_mac)
+            )
+            for client_data, rate_limited in zip(
+                clients_by_mac.values(), rate_limits, strict=True
+            ):
+                client_data["rate_limited"] = rate_limited
+
             _LOGGER.debug(
                 "Fetched %d/%d selected clients from site %s",
                 len(clients_by_mac),
@@ -1190,6 +1242,15 @@ class OmadaClientCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
         return clients_by_mac
+
+    async def _async_read_rate_limited(self, mac: str) -> bool | None:
+        """Return whether `mac` is rate-limited, or None if it can't be read."""
+        try:
+            detail = await self.api_client.get_client_detail(self.site_id, mac)
+        except OmadaApiError:
+            _LOGGER.debug("Rate-limit state of %s unavailable", mac)
+            return None
+        return is_rate_limited(detail)
 
 
 class OmadaAppTrafficCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):

@@ -172,3 +172,24 @@ async def test_power_save_unavailable_coordinator_failure(
     )
     sensor.coordinator.last_update_success = False
     assert sensor.available is False
+
+
+# ---------------------------------------------------------------------------
+# Rate limited
+# ---------------------------------------------------------------------------
+
+
+async def test_rate_limited_on_and_unavailable_when_unknown(
+    hass: HomeAssistant,
+) -> None:
+    """rate_limited mirrors the client's state and is unavailable when unknown."""
+    limited = {**_processed_wired(), "rate_limited": True}
+    sensor = _create_client_binary_sensor(
+        hass, WIRED_MAC, {WIRED_MAC: limited}, "rate_limited"
+    )
+    assert sensor.unique_id == f"{WIRED_MAC}_rate_limited"
+    assert sensor.is_on is True
+    assert sensor.available is True
+
+    sensor.coordinator.data = {WIRED_MAC: {**limited, "rate_limited": None}}
+    assert sensor.available is False

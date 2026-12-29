@@ -45,6 +45,8 @@ class OmadaBinarySensorEntityDescription(BinarySensorEntityDescription):
 
     value_fn: Callable[[dict[str, Any]], bool]
     available_fn: Callable[[dict[str, Any]], bool] = lambda device: True
+    applicable_types: tuple[str, ...] | None = None
+    applicable_fn: Callable[[dict[str, Any]], bool] | None = None
 
 
 DEVICE_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
@@ -56,7 +58,32 @@ DEVICE_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
         icon=ICON_STATUS,
         value_fn=lambda device: device.get("status") == 1,
     ),
+    # On while an AP serves no client on the configured IoT SSID.  An
+    # offline AP makes it unavailable, so only the status sensor reports it.
+    OmadaBinarySensorEntityDescription(
+        key="iot_ssid_no_clients",
+        translation_key="iot_ssid_no_clients",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        value_fn=lambda device: not device.get("iot_ssid_clients"),
+        available_fn=lambda device: device.get("status") == 1,
+        applicable_types=("ap",),
+        applicable_fn=lambda device: "iot_ssid" in device,
+    ),
 )
+
+
+def device_binary_sensor_applies(
+    description: OmadaBinarySensorEntityDescription, device: dict[str, Any]
+) -> bool:
+    """Return True when a device binary sensor belongs on this device."""
+    device_type = str(device.get("type", "")).lower()
+    if (
+        description.applicable_types is not None
+        and device_type not in description.applicable_types
+    ):
+        return False
+    return description.applicable_fn is None or description.applicable_fn(device)
+
 
 CLIENT_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
     OmadaBinarySensorEntityDescription(
@@ -67,6 +94,14 @@ CLIENT_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda client: client.get("power_save", False),
         available_fn=lambda client: client.get("wireless", False),
+    ),
+    OmadaBinarySensorEntityDescription(
+        key="rate_limited",
+        translation_key="rate_limited",
+        name="Rate limited",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda client: bool(client.get("rate_limited")),
+        available_fn=lambda client: client.get("rate_limited") is not None,
     ),
 )
 
@@ -109,7 +144,7 @@ VPN_PEER_BINARY_SENSORS: tuple[OmadaBinarySensorEntityDescription, ...] = (
 )
 
 
-async def async_setup_entry(
+async def async_setup_entry(  # pylint: disable=too-many-statements
     hass: HomeAssistant,
     entry: OmadaConfigEntry,
     async_add_entities: AddEntitiesCallback,
@@ -125,6 +160,7 @@ async def async_setup_entry(
     known_wan_port_keys: set[str] = set()
     known_vpn_binary_keys: set[str] = set()
     known_vpn_peer_binary_keys: set[str] = set()
+    known_ssid_broadcast_keys: set[str] = set()
 
     for coordinator in coordinators.values():
 
@@ -155,6 +191,9 @@ async def async_setup_entry(
                     )
                     for c, mac in new_device_list
                     for description in DEVICE_BINARY_SENSORS
+                    if device_binary_sensor_applies(
+                        description, c.data.get("devices", {}).get(mac, {})
+                    )
                 )
 
             # WAN port binary sensors for gateway devices.
@@ -195,6 +234,11 @@ async def async_setup_entry(
                 )
                 if vpn_peer_entities:
                     new_entities.extend(vpn_peer_entities)
+
+            # Site-wide "SSID broadcast" sensors for new SSIDs.
+            new_entities.extend(
+                _build_ssid_broadcast_sensors(coord, known_ssid_broadcast_keys)
+            )
 
             if new_entities:
                 async_add_entities(new_entities)
@@ -246,6 +290,24 @@ async def async_setup_entry(
 
         _async_check_new_clients()
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
+
+
+def _build_ssid_broadcast_sensors(
+    coord: OmadaSiteCoordinator, known_keys: set[str]
+) -> list[BinarySensorEntity]:
+    """Return SSID broadcast sensors for SSIDs not seen before."""
+    entities: list[BinarySensorEntity] = []
+    ssids = coord.data.get("ssids", []) if coord.data else []
+    for ssid in ssids:
+        ssid_id = ssid.get("ssidId")
+        if not ssid_id:
+            continue
+        key = f"{coord.site_id}_{ssid_id}"
+        if key in known_keys:
+            continue
+        known_keys.add(key)
+        entities.append(OmadaSsidBroadcastBinarySensor(coord, ssid))
+    return entities
 
 
 def _setup_wan_speed_test_running_sensors(
@@ -493,6 +555,58 @@ class OmadaClientBinarySensor(
             return False
 
         return self.entity_description.available_fn(client_data)
+
+
+class OmadaSsidBroadcastBinarySensor(
+    OmadaEntity[OmadaSiteCoordinator],
+    BinarySensorEntity,
+):
+    """Whether an SSID is broadcast in the site WLAN configuration.
+
+    This is the ``broadcast`` flag: off means the SSID is hidden. It says nothing
+    about whether the SSID is served at all, which is the SSID enabled switch.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "ssid_broadcast"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: OmadaSiteCoordinator,
+        ssid_data: dict[str, Any],
+    ) -> None:
+        """Initialize the SSID broadcast binary sensor."""
+        super().__init__(coordinator)
+        self._ssid_id: str = ssid_data.get("ssidId", "")
+        ssid_name = ssid_data.get("ssidName", ssid_data.get("name", "Unknown SSID"))
+        self._attr_translation_placeholders = {"ssid_name": ssid_name}
+        self._attr_unique_id = (
+            f"omada_open_api_{coordinator.site_id}_ssid_{self._ssid_id}_broadcast"
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"site_{coordinator.site_id}")},
+        )
+
+    def _get_ssid(self) -> dict[str, Any] | None:
+        """Return this SSID's row from the latest coordinator data."""
+        for ssid in (self.coordinator.data or {}).get("ssids", []):
+            if ssid.get("ssidId") == self._ssid_id:
+                return ssid  # type: ignore[no-any-return]
+        return None
+
+    @property
+    def is_on(self) -> bool:
+        """Return True when the SSID is broadcast (not hidden)."""
+        ssid = self._get_ssid()
+        return bool(ssid.get("broadcast", True)) if ssid else False
+
+    @property
+    def available(self) -> bool:
+        """Return True while the SSID is listed and the coordinator is healthy."""
+        if not self.coordinator.last_update_success:
+            return False
+        return self._get_ssid() is not None
 
 
 class OmadaWlanOptimizationBinarySensor(

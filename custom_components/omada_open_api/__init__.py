@@ -21,6 +21,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 
 from . import services
 from .api import OmadaApiAuthError, OmadaApiClient, OmadaApiError
@@ -41,6 +42,7 @@ from .const import (
     CONF_ENABLE_THREAT_HEATMAP_SENSORS,
     CONF_ENABLE_VPN_SENSORS,
     CONF_ENABLE_WAN_SPEED_TEST,
+    CONF_IOT_SSID,
     CONF_OMADA_ID,
     CONF_PASSWORD,
     CONF_REFRESH_TOKEN,
@@ -57,6 +59,8 @@ from .const import (
     DEFAULT_DISCONNECT_TIMEOUT,
     DEFAULT_STATS_SCAN_INTERVAL,
     DOMAIN,
+    LEGACY_BUDGET_DEVICE_PREFIX,
+    LEGACY_BUDGET_OPTION_KEYS,
     MIN_SCAN_INTERVAL,
     THREAT_HEATMAP_INTERVALS,
     resolve_verify_ssl,
@@ -539,6 +543,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
             site_name=site_name,
             scan_interval=device_interval,
             enable_vpn_status=entry.options.get(CONF_ENABLE_VPN_SENSORS, True),
+            iot_ssid=entry.options.get(CONF_IOT_SSID) or None,
         )
 
         # Perform initial data fetch
@@ -791,6 +796,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> boo
 
     # Set up config entry update listener (skips reload on token-only changes)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: OmadaConfigEntry) -> bool:
+    """Migrate a config entry to the current version.
+
+    Minor version 2 removes the Wi-Fi budget, which moved to the separate LAN
+    access integration: its options, person devices (with their entities),
+    and persisted state are deleted.
+    """
+    if entry.version > 1:
+        return False
+
+    if entry.minor_version < 2:
+        options = {
+            key: value
+            for key, value in entry.options.items()
+            if key not in LEGACY_BUDGET_OPTION_KEYS
+        }
+        device_registry = dr.async_get(hass)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, entry.entry_id
+        ):
+            if any(
+                domain == DOMAIN and identifier.startswith(LEGACY_BUDGET_DEVICE_PREFIX)
+                for domain, identifier in device.identifiers
+            ):
+                device_registry.async_remove_device(device.id)
+        await Store[dict[str, Any]](
+            hass, 1, f"{DOMAIN}_budget_{entry.entry_id}"
+        ).async_remove()
+        hass.config_entries.async_update_entry(entry, options=options, minor_version=2)
+        _LOGGER.info("Migrated config entry to version 1.2 (Wi-Fi budget removed)")
 
     return True
 

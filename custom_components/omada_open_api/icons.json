@@ -28,6 +28,21 @@
             "site_poe_consumption": {
                 "default": "mdi:flash"
             },
+            "site_wired_download": {
+                "default": "mdi:download"
+            },
+            "site_wired_upload": {
+                "default": "mdi:upload"
+            },
+            "site_ssid_clients": {
+                "default": "mdi:account-multiple"
+            },
+            "site_ssid_download": {
+                "default": "mdi:download"
+            },
+            "site_ssid_upload": {
+                "default": "mdi:upload"
+            },
             "uptime": {
                 "default": "mdi:clock-outline"
             },
@@ -267,14 +282,26 @@
             },
             "vpn_client_connected_since": {
                 "default": "mdi:clock-start"
+            },
+            "iot_ssid_clients": {
+                "default": "mdi:home-automation"
             }
         },
         "binary_sensor": {
+            "ssid_broadcast": {
+                "default": "mdi:wifi",
+                "state": {
+                    "off": "mdi:wifi-strength-off-outline"
+                }
+            },
             "status": {
                 "default": "mdi:check-network"
             },
             "power_save": {
                 "default": "mdi:leaf"
+            },
+            "rate_limited": {
+                "default": "mdi:speedometer-slow"
             },
             "wan_connected": {
                 "default": "mdi:ethernet"
@@ -296,6 +323,12 @@
                 "state": {
                     "off": "mdi:hub-outline"
                 }
+            },
+            "iot_ssid_no_clients": {
+                "default": "mdi:home-automation",
+                "state": {
+                    "on": "mdi:wifi-alert"
+                }
             }
         },
         "switch": {
@@ -308,7 +341,7 @@
             "led": {
                 "default": "mdi:led-on"
             },
-            "ssid_broadcast": {
+            "ssid_enabled": {
                 "default": "mdi:wifi",
                 "state": {
                     "off": "mdi:wifi-off"

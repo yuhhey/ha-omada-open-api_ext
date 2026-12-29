@@ -16,7 +16,7 @@ def normalize_client_mac(mac: str) -> str:
     return mac.replace(":", "").replace("-", "").upper()
 
 
-def _rate_limited(client: dict[str, Any]) -> bool:
+def is_rate_limited(client: dict[str, Any]) -> bool:
     """Whether a rate limit is currently enforced on this client."""
     rate_limit = client.get("rateLimit")
     if not isinstance(rate_limit, dict):
@@ -90,7 +90,7 @@ def process_client(client: dict[str, Any]) -> dict[str, Any]:
         "uptime": client.get("uptime"),
         "last_seen": client.get("lastSeen"),
         "blocked": client.get("blocked", False),
-        "rate_limited": _rate_limited(client),
+        "rate_limited": is_rate_limited(client),
         "guest": client.get("guest", False),
         "power_save": client.get("powerSave", False),
         "auth_status": client.get("authStatus"),

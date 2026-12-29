@@ -165,7 +165,8 @@
                     "device_entity_settings": "Device Entity Settings",
                     "client_entity_settings": "Client Entity Settings",
                     "site_entity_settings": "Site Entity Settings",
-                    "gateway_entity_settings": "Gateway Entity Settings"
+                    "gateway_entity_settings": "Gateway Entity Settings",
+                    "iot_ssid": "IoT SSID"
                 }
             },
             "client_selection": {
@@ -239,7 +240,20 @@
                     "enable_vpn_sensors": "VPN monitoring sensors (tunnels and peers)",
                     "enable_wan_speed_test": "WAN speed test (trigger button, results, and running status)"
                 }
+            },
+            "iot_ssid": {
+                "title": "IoT SSID",
+                "description": "Choose the SSID your smart-home devices use. Each access point then gets a sensor counting its clients on that SSID and a problem sensor that turns on while the access point serves none of them. Choose the empty entry to turn this off. The list shows the SSIDs of the loaded sites.",
+                "data": {
+                    "iot_ssid": "IoT SSID"
+                },
+                "data_description": {
+                    "iot_ssid": "Every access point is expected to have at least one client on this SSID."
+                }
             }
+        },
+        "error": {
+            "invalid_reset_time": "Enter the daily reset time as HH:MM, e.g. 00:00 or 23:30."
         }
     },
     "entity": {
@@ -270,6 +284,21 @@
             },
             "site_poe_consumption": {
                 "name": "PoE consumption"
+            },
+            "site_wired_download": {
+                "name": "Wired download"
+            },
+            "site_wired_upload": {
+                "name": "Wired upload"
+            },
+            "site_ssid_clients": {
+                "name": "{ssid} clients"
+            },
+            "site_ssid_download": {
+                "name": "{ssid} download"
+            },
+            "site_ssid_upload": {
+                "name": "{ssid} upload"
             },
             "uptime": {
                 "name": "Uptime"
@@ -525,14 +554,23 @@
             },
             "wan_speed_test_last_test": {
                 "name": "{port_name} speed test last test"
+            },
+            "iot_ssid_clients": {
+                "name": "IoT SSID clients"
             }
         },
         "binary_sensor": {
+            "ssid_broadcast": {
+                "name": "{ssid_name} broadcast"
+            },
             "status": {
                 "name": "Status"
             },
             "power_save": {
                 "name": "Power save"
+            },
+            "rate_limited": {
+                "name": "Rate limited"
             },
             "wan_connected": {
                 "name": "{port_name} connected"
@@ -567,6 +605,9 @@
                     "off": "Disconnected",
                     "on": "Connected"
                 }
+            },
+            "iot_ssid_no_clients": {
+                "name": "No IoT SSID clients"
             }
         },
         "switch": {
@@ -582,8 +623,8 @@
             "ap_led": {
                 "name": "{ap_name} LED"
             },
-            "ssid_broadcast": {
-                "name": "{ssid_name} broadcast"
+            "ssid_enabled": {
+                "name": "{ssid_name} enabled"
             },
             "ap_ssid": {
                 "name": "{ssid_name} SSID"
@@ -636,6 +677,9 @@
         },
         "ambiguous_site": {
             "message": "Config entry {config_entry_id} monitors more than one site; specify site_id."
+        },
+        "invalid_mac": {
+            "message": "{mac} is not a valid MAC address."
         }
     },
     "issues": {

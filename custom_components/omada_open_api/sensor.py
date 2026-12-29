@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import datetime as dt
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -165,6 +165,39 @@ class OmadaSensorEntityDescription(SensorEntityDescription):
     applicable_fn: Callable[[dict[str, Any]], bool] | None = None
 
 
+# Radio ID to the band name shown in client list attributes.
+_RADIO_BAND_NAMES: dict[int, str] = {
+    0: "2.4 GHz",
+    1: "5 GHz",
+    2: "5 GHz-2",
+    3: "6 GHz",
+}
+
+
+def _band_name(radio_id: Any) -> str | None:
+    """Return the band name of a radio ID, or None when it is unknown."""
+    if not isinstance(radio_id, int):
+        return None
+    return _RADIO_BAND_NAMES.get(radio_id)
+
+
+def _device_client_entry(client: dict[str, Any]) -> dict[str, Any]:
+    """Format one client of a device's client list attribute.
+
+    Wireless clients also carry their SSID and band, so a dashboard can
+    group a device's clients without extra entities.
+    """
+    entry: dict[str, Any] = {
+        "name": client["name"],
+        "mac": client["mac"],
+        "ip": client["ip"],
+    }
+    if client.get("wireless"):
+        entry["ssid"] = client.get("ssid")
+        entry["band"] = _band_name(client.get("radio_id"))
+    return entry
+
+
 DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
     OmadaSensorEntityDescription(
         key="client_num",
@@ -175,8 +208,7 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         value_fn=lambda device: len(device.get("connected_clients", [])),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
-                for c in device.get("connected_clients", [])
+                _device_client_entry(c) for c in device.get("connected_clients", [])
             ]
         },
     ),
@@ -191,7 +223,7 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         ),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if not c.get("wireless")
             ]
@@ -209,7 +241,7 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         ),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if c.get("wireless")
             ]
@@ -227,11 +259,25 @@ DEVICE_SENSORS: tuple[OmadaSensorEntityDescription, ...] = (
         ),
         attrs_fn=lambda device: {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if c.get("guest")
             ]
         },
+    ),
+    OmadaSensorEntityDescription(
+        key="iot_ssid_clients",
+        translation_key="iot_ssid_clients",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: len(device.get("iot_ssid_clients", [])),
+        attrs_fn=lambda device: {
+            "ssid": device.get("iot_ssid"),
+            "clients": [
+                _device_client_entry(c) for c in device.get("iot_ssid_clients", [])
+            ],
+        },
+        applicable_types=("ap",),
+        applicable_fn=lambda d: "iot_ssid" in d,
     ),
     OmadaSensorEntityDescription(
         key="uptime",
@@ -418,7 +464,7 @@ def _band_clients_attrs(
     def _attrs(device: dict[str, Any]) -> dict[str, Any] | None:
         return {
             "clients": [
-                {"name": c["name"], "mac": c["mac"], "ip": c["ip"]}
+                _device_client_entry(c)
                 for c in device.get("connected_clients", [])
                 if c.get("wireless") and c.get("radio_id") == radio_id
             ]
@@ -1321,6 +1367,16 @@ def _site_guest_clients(data: dict[str, Any]) -> int:
     return len([c for c in data.get("all_clients", []) if c.get("guest")])
 
 
+def _sum_activity(clients: list[dict[str, Any]], field: str) -> int:
+    """Return the summed activity of clients, counting a missing value as 0."""
+    return sum(c.get(field) or 0 for c in clients)
+
+
+def _wired_clients(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the site's wired clients."""
+    return [c for c in data.get("all_clients", []) if not c.get("wireless")]
+
+
 def _site_poe_consumption(data: dict[str, Any]) -> float:
     """Return total PoE consumption in watts across all switches."""
     poe_budget = data.get("poe_budget", {})
@@ -1396,7 +1452,118 @@ SITE_SENSORS: tuple[OmadaSiteSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.WATT,
         value_fn=_site_poe_consumption,
     ),
+    OmadaSiteSensorEntityDescription(
+        key="site_wired_download",
+        translation_key="site_wired_download",
+        icon=ICON_DOWNLOAD,
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: _sum_activity(_wired_clients(data), "activity"),
+    ),
+    OmadaSiteSensorEntityDescription(
+        key="site_wired_upload",
+        translation_key="site_wired_upload",
+        icon=ICON_UPLOAD,
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda data: _sum_activity(_wired_clients(data), "upload_activity"),
+    ),
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class OmadaSiteSsidSensorEntityDescription(SensorEntityDescription):
+    """Describes a per-SSID site sensor aggregated over the SSID's clients."""
+
+    value_fn: Callable[[list[dict[str, Any]]], StateType]
+    attrs_fn: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None
+
+
+def _ssid_client_list_attrs(clients: list[dict[str, Any]]) -> dict[str, Any]:
+    """Format an SSID's clients with the AP and band they are connected to."""
+    return {
+        "clients": [
+            {
+                "name": c["name"],
+                "mac": c["mac"],
+                "ip": c["ip"],
+                "ap": c.get("device_name"),
+                "band": _band_name(c.get("radio_id")),
+            }
+            for c in clients
+        ]
+    }
+
+
+# Client activity is reported in bytes per second (checked against the
+# cumulative traffic counters of a real controller on 2026-11-20); HA converts
+# the native unit to the suggested Mbit/s for display.
+SSID_SENSORS: tuple[OmadaSiteSsidSensorEntityDescription, ...] = (
+    OmadaSiteSsidSensorEntityDescription(
+        key="clients",
+        translation_key="site_ssid_clients",
+        icon=ICON_CLIENTS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=len,
+        attrs_fn=_ssid_client_list_attrs,
+    ),
+    OmadaSiteSsidSensorEntityDescription(
+        key="download",
+        translation_key="site_ssid_download",
+        icon=ICON_DOWNLOAD,
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda clients: _sum_activity(clients, "activity"),
+    ),
+    OmadaSiteSsidSensorEntityDescription(
+        key="upload",
+        translation_key="site_ssid_upload",
+        icon=ICON_UPLOAD,
+        device_class=SensorDeviceClass.DATA_RATE,
+        native_unit_of_measurement=UnitOfDataRate.BYTES_PER_SECOND,
+        suggested_unit_of_measurement=UnitOfDataRate.MEGABITS_PER_SECOND,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda clients: _sum_activity(clients, "upload_activity"),
+    ),
+)
+
+
+def _build_ssid_sensors(
+    coord: OmadaSiteCoordinator, known_ssid_keys: set[str]
+) -> list[SensorEntity]:
+    """Create per-SSID sensors for SSIDs not seen before.
+
+    Sensors are keyed by SSID ID, so a renamed SSID keeps its entities.
+    """
+    new_entities: list[SensorEntity] = []
+    for ssid in coord.data.get("ssids", []):
+        ssid_id = ssid.get("ssidId")
+        if not ssid_id:
+            continue
+        key = f"{coord.site_id}_{ssid_id}"
+        if key in known_ssid_keys:
+            continue
+        known_ssid_keys.add(key)
+        new_entities.extend(
+            OmadaSiteSsidSensor(
+                coordinator=coord,
+                description=desc,
+                ssid_id=ssid_id,
+                ssid_name=ssid.get("name") or ssid_id,
+            )
+            for desc in SSID_SENSORS
+        )
+    return new_entities
 
 
 def _setup_site_sensors(
@@ -1662,6 +1829,7 @@ async def async_setup_entry(  # pylint: disable=too-many-locals,too-many-stateme
     known_wan_port_keys: set[str] = set()
     known_vpn_sensor_keys: set[str] = set()
     known_vpn_peer_sensor_keys: set[str] = set()
+    known_ssid_sensor_keys: set[str] = set()
 
     for coordinator in coordinators.values():
 
@@ -1669,7 +1837,7 @@ async def async_setup_entry(  # pylint: disable=too-many-locals,too-many-stateme
         def _async_check_new_devices(
             coord: OmadaSiteCoordinator = coordinator,
         ) -> None:
-            """Add sensors for newly discovered devices, PoE ports, and budgets."""
+            """Add sensors for newly discovered devices and PoE ports."""
             new_entities: list[SensorEntity] = []
 
             # Device sensors for new infrastructure devices.
@@ -1731,6 +1899,9 @@ async def async_setup_entry(  # pylint: disable=too-many-locals,too-many-stateme
                 new_entities.extend(
                     OmadaPoeSensor(coordinator=coord, port_key=pk) for pk in new_poe
                 )
+
+            # Per-SSID client and traffic sensors for new SSIDs.
+            new_entities.extend(_build_ssid_sensors(coord, known_ssid_sensor_keys))
 
             # WAN port sensors for gateway devices.
             wan_status = coord.data.get("wan_status", {})
@@ -2022,6 +2193,69 @@ class OmadaSiteSensor(OmadaEntity[OmadaSiteCoordinator], SensorEntity):
         if self.entity_description.attrs_fn is None:
             return None
         return self.entity_description.attrs_fn(self.coordinator.data)
+
+
+class OmadaSiteSsidSensor(OmadaEntity[OmadaSiteCoordinator], SensorEntity):
+    """Site-level sensor aggregating the clients connected to one SSID."""
+
+    entity_description: OmadaSiteSsidSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: OmadaSiteCoordinator,
+        description: OmadaSiteSsidSensorEntityDescription,
+        ssid_id: str,
+        ssid_name: str,
+    ) -> None:
+        """Initialize a per-SSID sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._ssid_id = ssid_id
+        site_id = coordinator.site_id
+        self._attr_unique_id = f"site_{site_id}_ssid_{ssid_id}_{description.key}"
+        self._attr_translation_placeholders = {"ssid": ssid_name}
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"site_{site_id}")},
+        )
+
+    def _ssid_name(self) -> str | None:
+        """Return the SSID's current name, or None when it no longer exists."""
+        for ssid in self.coordinator.data.get("ssids", []):
+            if ssid.get("ssidId") == self._ssid_id:
+                return cast("str | None", ssid.get("name"))
+        return None
+
+    def _clients(self) -> list[dict[str, Any]] | None:
+        """Return the SSID's clients, or None when the SSID no longer exists."""
+        name = self._ssid_name()
+        if name is None:
+            return None
+        return [
+            c
+            for c in self.coordinator.data.get("all_clients", [])
+            if c.get("ssid") == name
+        ]
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the aggregated value for the SSID's clients."""
+        clients = self._clients()
+        if clients is None:
+            return None
+        return self.entity_description.value_fn(clients)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the SSID's client list, for the sensors that carry one."""
+        clients = self._clients()
+        if self.entity_description.attrs_fn is None or clients is None:
+            return None
+        return self.entity_description.attrs_fn(clients)
+
+    @property
+    def available(self) -> bool:
+        """Return True while the SSID still exists on the site."""
+        return self.coordinator.last_update_success and self._ssid_name() is not None
 
 
 class OmadaThreatHeatmapSensor(

@@ -17,6 +17,7 @@ CONF_SELECTED_SITES = "selected_sites"
 CONF_SELECTED_CLIENTS = "selected_clients"
 CONF_SELECTED_APPLICATIONS = "selected_applications"
 CONF_SSID_FILTER = "ssid_filter"
+CONF_IOT_SSID = "iot_ssid"
 CONF_DISCONNECT_TIMEOUT = "disconnect_timeout"
 DEFAULT_DISCONNECT_TIMEOUT = 0  # minutes; 0 = immediate (current behavior)
 
@@ -32,6 +33,22 @@ CONF_ENABLE_CLIENT_RECONNECT_BUTTON = "enable_client_reconnect_button"
 CONF_ENABLE_THREAT_HEATMAP_SENSORS = "enable_threat_heatmap_sensors"
 CONF_ENABLE_VPN_SENSORS = "enable_vpn_sensors"
 CONF_ENABLE_WAN_SPEED_TEST = "enable_wan_speed_test"
+
+# Options left behind by the Wi-Fi budget, which moved to the separate LAN
+# access integration; the config entry migration to minor version 2 drops them.
+LEGACY_BUDGET_OPTION_KEYS = (
+    "enable_wifi_budget",
+    "budget_persons",
+    "budget_reset_time",
+    "budget_throttle_down_kbps",
+    "budget_throttle_up_kbps",
+    "budget_active_kb_per_minute",
+    "budget_block_unknown_macs",
+    "budget_exempt_macs",
+    "budget_exempt_ssids",
+    "budget_usage_log",
+)
+LEGACY_BUDGET_DEVICE_PREFIX = "budget_"
 
 # Controller types
 CONTROLLER_TYPE_CLOUD = "cloud"
