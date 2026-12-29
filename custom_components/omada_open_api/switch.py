@@ -652,53 +652,11 @@ class OmadaSsidSwitch(
                 self._enabled = bool(ssid.get("ssidEnable", True))
                 break
 
-    def _sanitize_ssid_config(self, ssid_detail: dict[str, Any]) -> dict[str, Any]:
-        """Sanitize SSID config for API update.
-
-        The API has conditional requirements:
-        - If vlanSetting.mode is 0 (Default), vlanId and customConfig must not be present
-        - If vlanId is used, vlanSetting must be null
-
-        Args:
-            ssid_detail: Complete SSID configuration from get_ssid_detail
-
-        Returns:
-            Sanitized config dict safe for update_ssid_basic_config
-
-        """
-        config = dict(ssid_detail)
-
-        # Handle VLAN configuration conflicts
-        vlan_setting = config.get("vlanSetting", {})
-        vlan_mode = vlan_setting.get("mode", 0)
-
-        if vlan_mode == 0:  # Default mode
-            # Remove vlanId and customConfig when using default VLAN mode
-            config.pop("vlanId", None)
-            if "vlanSetting" in config and "customConfig" in config["vlanSetting"]:
-                config["vlanSetting"].pop("customConfig", None)
-
-        # Remove read-only or metadata fields that shouldn't be in updates
-        read_only_fields = ["ssidId", "wlanId", "createTime", "updateTime"]
-        for field in read_only_fields:
-            config.pop(field, None)
-
-        return config
-
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the SSID."""
         try:
-            # Get current SSID configuration
-            ssid_detail = await self.coordinator.api_client.get_ssid_detail(
-                self.coordinator.site_id, self._wlan_id, self._ssid_id
-            )
-
-            # Sanitize and update the enabled flag only.
-            config = self._sanitize_ssid_config(ssid_detail)
-            config["ssidEnable"] = True
-
-            await self.coordinator.api_client.update_ssid_basic_config(
-                self.coordinator.site_id, self._wlan_id, self._ssid_id, config
+            await self.coordinator.api_client.update_ssid_enable_status(
+                self.coordinator.site_id, self._ssid_id, True
             )
             self._enabled = True
             await self.coordinator.async_request_refresh()
@@ -715,17 +673,8 @@ class OmadaSsidSwitch(
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the SSID."""
         try:
-            # Get current SSID configuration
-            ssid_detail = await self.coordinator.api_client.get_ssid_detail(
-                self.coordinator.site_id, self._wlan_id, self._ssid_id
-            )
-
-            # Sanitize and update the enabled flag only.
-            config = self._sanitize_ssid_config(ssid_detail)
-            config["ssidEnable"] = False
-
-            await self.coordinator.api_client.update_ssid_basic_config(
-                self.coordinator.site_id, self._wlan_id, self._ssid_id, config
+            await self.coordinator.api_client.update_ssid_enable_status(
+                self.coordinator.site_id, self._ssid_id, False
             )
             self._enabled = False
             await self.coordinator.async_request_refresh()

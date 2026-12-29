@@ -2277,6 +2277,37 @@ async def test_update_ssid_basic_config(hass: HomeAssistant, mock_config_entry) 
     assert mock_patch.call_args[1]["json"] == config
 
 
+async def test_update_ssid_enable_status(
+    hass: HomeAssistant, mock_config_entry
+) -> None:
+    """update_ssid_enable_status PATCHes the dedicated by-site enable endpoint."""
+    mock_session = MagicMock()
+    mock_callback = AsyncMock()
+    api_client = OmadaApiClient(
+        session=mock_session,
+        token_update_callback=mock_callback,
+        api_url=mock_config_entry.data[CONF_API_URL],
+        omada_id=mock_config_entry.data[CONF_OMADA_ID],
+        client_id=mock_config_entry.data[CONF_CLIENT_ID],
+        client_secret=mock_config_entry.data[CONF_CLIENT_SECRET],
+        access_token=mock_config_entry.data[CONF_ACCESS_TOKEN],
+        refresh_token=mock_config_entry.data[CONF_REFRESH_TOKEN],
+        token_expires_at=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
+    )
+
+    mock_response = AsyncMock()
+    mock_response.status = 200
+    mock_response.json.return_value = {"errorCode": 0, "msg": "Success."}
+
+    mock_patch = mock_session.patch
+    mock_patch.return_value.__aenter__.return_value = mock_response
+    await api_client.update_ssid_enable_status("site_001", "ssid_001", False)
+
+    call_url = mock_patch.call_args[0][0]
+    assert call_url.endswith("/sites/site_001/wireless-network/ssids/ssid_001/enable")
+    assert mock_patch.call_args[1]["json"] == {"ssidEnable": False}
+
+
 # ---------------------------------------------------------------------------
 # get_gateway_wan_status
 # ---------------------------------------------------------------------------

@@ -1183,6 +1183,35 @@ class OmadaApiClient:
         _LOGGER.debug("Updating SSID %s basic config in site %s", ssid_id, site_id)
         await self._authenticated_request("patch", url, json_data=config)
 
+    async def update_ssid_enable_status(
+        self, site_id: str, ssid_id: str, enable: bool
+    ) -> None:
+        """Enable or disable an SSID for the whole site.
+
+        This is the dedicated endpoint behind the per-SSID toggle of the Omada
+        web interface. ``update-basic-config`` silently ignores ``ssidEnable``
+        when turning an SSID off, so it must not be used for this.
+
+        Args:
+            site_id: Site ID
+            ssid_id: SSID ID
+            enable: True to enable the SSID, False to disable it
+
+        Raises:
+            OmadaApiError: If the request fails
+
+        """
+        url = (
+            f"{self._api_url}/openapi/v1/{self._omada_id}"
+            f"/sites/{site_id}/wireless-network/ssids/{ssid_id}/enable"
+        )
+        _LOGGER.debug(
+            "Setting SSID %s enable status to %s in site %s", ssid_id, enable, site_id
+        )
+        await self._authenticated_request(
+            "patch", url, json_data={"ssidEnable": enable}
+        )
+
     async def get_ssid_detail(
         self, site_id: str, wlan_id: str, ssid_id: str
     ) -> dict[str, Any]:
