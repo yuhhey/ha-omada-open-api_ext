@@ -288,6 +288,12 @@
             }
         },
         "binary_sensor": {
+            "ssid_broadcast": {
+                "default": "mdi:wifi",
+                "state": {
+                    "off": "mdi:wifi-strength-off-outline"
+                }
+            },
             "status": {
                 "default": "mdi:check-network"
             },
@@ -335,7 +341,7 @@
             "led": {
                 "default": "mdi:led-on"
             },
-            "ssid_broadcast": {
+            "ssid_enabled": {
                 "default": "mdi:wifi",
                 "state": {
                     "off": "mdi:wifi-off"
