@@ -570,13 +570,14 @@ class OmadaSsidSwitch(
     OmadaEntity[OmadaSiteCoordinator],
     SwitchEntity,
 ):
-    """Switch entity to control SSID broadcast (visibility) site-wide.
+    """Switch entity to enable or disable an SSID site-wide.
 
-    Note: This switch controls whether the SSID is broadcast (visible to clients).
-    It does NOT enable/disable the wireless network itself - the network remains
-    active but hidden when broadcast is disabled.
+    This controls the SSID's ``ssidEnable`` flag in the WLAN configuration, the
+    same toggle as in the Omada web interface. The ``broadcast`` flag (whether
+    the SSID is advertised) is left untouched and is exposed by a read-only
+    binary sensor.
 
-    For full enable/disable control per access point, use OmadaApSsidSwitch instead.
+    For enable/disable control per access point, use OmadaApSsidSwitch instead.
     """
 
     _attr_device_class = SwitchDeviceClass.SWITCH
@@ -587,7 +588,7 @@ class OmadaSsidSwitch(
         site_device_id: str,
         ssid_data: dict[str, Any],
     ) -> None:
-        """Initialize the SSID broadcast switch entity.
+        """Initialize the SSID enabled switch entity.
 
         Args:
             coordinator: Site coordinator
@@ -601,16 +602,12 @@ class OmadaSsidSwitch(
         self._wlan_id = ssid_data.get("wlanId", "")
         self._ssid_name = ssid_data.get("ssidName", "Unknown SSID")
 
-        # Determine enabled state from schedule or broadcast
-        # Note: SSID can be disabled via wlanSchedule or by disabling broadcast
-        self._enabled = ssid_data.get("broadcast", True) and not ssid_data.get(
-            "wlanSchedule", {}
-        ).get("scheduleEnable", False)
+        self._enabled = bool(ssid_data.get("ssidEnable", True))
 
         self._attr_unique_id = (
-            f"omada_open_api_{coordinator.site_id}_ssid_{self._ssid_id}"
+            f"omada_open_api_{coordinator.site_id}_ssid_{self._ssid_id}_enabled"
         )
-        self._attr_translation_key = "ssid_broadcast"
+        self._attr_translation_key = "ssid_enabled"
         self._attr_translation_placeholders = {"ssid_name": self._ssid_name}
         self._attr_entity_category = None  # Make it a primary control, not config
 
@@ -652,9 +649,7 @@ class OmadaSsidSwitch(
         ssids = (self.coordinator.data or {}).get("ssids", [])
         for ssid in ssids:
             if ssid.get("ssidId") == self._ssid_id:
-                self._enabled = ssid.get("broadcast", True) and not ssid.get(
-                    "wlanSchedule", {}
-                ).get("scheduleEnable", False)
+                self._enabled = bool(ssid.get("ssidEnable", True))
                 break
 
     def _sanitize_ssid_config(self, ssid_detail: dict[str, Any]) -> dict[str, Any]:
@@ -698,9 +693,9 @@ class OmadaSsidSwitch(
                 self.coordinator.site_id, self._wlan_id, self._ssid_id
             )
 
-            # Sanitize and update broadcast field
+            # Sanitize and update the enabled flag only.
             config = self._sanitize_ssid_config(ssid_detail)
-            config["broadcast"] = True
+            config["ssidEnable"] = True
 
             await self.coordinator.api_client.update_ssid_basic_config(
                 self.coordinator.site_id, self._wlan_id, self._ssid_id, config
@@ -725,9 +720,9 @@ class OmadaSsidSwitch(
                 self.coordinator.site_id, self._wlan_id, self._ssid_id
             )
 
-            # Sanitize and update broadcast field
+            # Sanitize and update the enabled flag only.
             config = self._sanitize_ssid_config(ssid_detail)
-            config["broadcast"] = False
+            config["ssidEnable"] = False
 
             await self.coordinator.api_client.update_ssid_basic_config(
                 self.coordinator.site_id, self._wlan_id, self._ssid_id, config

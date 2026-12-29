@@ -560,8 +560,8 @@
             }
         },
         "binary_sensor": {
-            "ssid_enabled": {
-                "name": "{ssid_name} enabled"
+            "ssid_broadcast": {
+                "name": "{ssid_name} broadcast"
             },
             "status": {
                 "name": "Status"
@@ -623,8 +623,8 @@
             "ap_led": {
                 "name": "{ap_name} LED"
             },
-            "ssid_broadcast": {
-                "name": "{ssid_name} broadcast"
+            "ssid_enabled": {
+                "name": "{ssid_name} enabled"
             },
             "ap_ssid": {
                 "name": "{ssid_name} SSID"

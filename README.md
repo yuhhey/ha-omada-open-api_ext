@@ -208,7 +208,7 @@ combination.
 | Device Tracker | `device_tracker.office_ap` | Infrastructure-device presence |
 | Switch | `switch.main_switch_port_3_poe` | Per-port PoE control |
 | Switch | `switch.office_ap_led`, `switch.office_ap_5_ghz_radio` | Per-AP LED and radio-band controls |
-| Switch | `switch.guest_wifi_broadcast`, `switch.office_ap_guest_wifi` | Site-wide SSID broadcast and per-AP SSID override controls |
+| Switch | `switch.home_guest_wifi_enabled`, `switch.office_ap_guest_wifi` | Site-wide SSID enable/disable (same as the toggle in the Omada web interface) and per-AP SSID override controls |
 | Button | `button.office_ap_reboot`, `button.office_ap_locate` | Reboot and locate actions |
 | Update | `update.office_ap_firmware` | Installed/latest firmware, release notes, progress, and install action |
 
@@ -224,7 +224,7 @@ combination.
 | Switch | `switch.home_led` | Site-wide device LED control |
 | Button | `button.home_wlan_optimization` | Start WLAN/RF optimization |
 | Binary Sensor | `binary_sensor.home_wlan_optimization_running` | WLAN optimization running state |
-| Binary Sensor | `binary_sensor.home_guest_wifi_enabled` | Whether each SSID is enabled in the WLAN configuration; off when the SSID is switched off there even though its broadcast switch stays on |
+| Binary Sensor | `binary_sensor.home_guest_wifi_broadcast` | Whether each SSID is broadcast (diagnostic); off when the SSID is hidden. An SSID that is switched off is shown by its enabled switch, not here |
 
 ### Per Gateway WAN Port
 
@@ -414,7 +414,7 @@ response_variable: snapshot
 - **PoE scheduling** — power cameras/APs/phones down at night, back up in the morning
 - **Firmware management** — get notified and install updates from HA
 - **Bandwidth alerts** — flag a client or app exceeding a traffic threshold
-- **Guest network automation** — toggle SSID broadcast by time, presence, or switch
+- **Guest network automation** — enable or disable an SSID by time, presence, or switch
 - **Infrastructure health** — alert on sustained high CPU/memory for proactive maintenance
 
 ---

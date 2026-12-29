@@ -31,7 +31,8 @@ def _create_ssid_switch(
             "wlanId": ssid_data.get("wlanId"),
             "name": ssid_data.get("ssidName"),
             "ssidName": ssid_data.get("ssidName"),
-            "broadcast": ssid_data.get("broadcast", True),
+            "broadcast": True,
+            "ssidEnable": ssid_data.get("ssidEnable", True),
             "band": 7,
             "vlanEnable": False,
             "vlanSetting": {"mode": 0},  # Default mode
@@ -73,10 +74,10 @@ async def test_ssid_switch_unique_id(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
-    assert switch.unique_id == "omada_open_api_site_001_ssid_ssid_001"
+    assert switch.unique_id == "omada_open_api_site_001_ssid_ssid_001_enabled"
 
 
 async def test_ssid_switch_device_info(hass: HomeAssistant) -> None:
@@ -85,32 +86,32 @@ async def test_ssid_switch_device_info(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     device_info = switch.device_info
     assert (DOMAIN, "site_site_001") in device_info.get("identifiers", set())
 
 
-async def test_ssid_switch_is_on_when_broadcast_enabled(hass: HomeAssistant) -> None:
-    """Test SSID switch reports on when broadcast is enabled."""
+async def test_ssid_switch_is_on_when_ssid_enabled(hass: HomeAssistant) -> None:
+    """Test SSID switch reports on when the SSID is enabled."""
     ssid_data = {
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     assert switch.is_on is True
 
 
-async def test_ssid_switch_is_off_when_broadcast_disabled(hass: HomeAssistant) -> None:
-    """Test SSID switch reports off when broadcast is disabled."""
+async def test_ssid_switch_is_off_when_ssid_disabled(hass: HomeAssistant) -> None:
+    """Test SSID switch reports off when the SSID is disabled."""
     ssid_data = {
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": False,
+        "ssidEnable": False,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     assert switch.is_on is False
@@ -122,7 +123,7 @@ async def test_ssid_switch_icon_on(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     assert switch.icon == "mdi:wifi"
@@ -134,19 +135,19 @@ async def test_ssid_switch_icon_off(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": False,
+        "ssidEnable": False,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     assert switch.icon == "mdi:wifi-off"
 
 
 async def test_ssid_switch_turn_on(hass: HomeAssistant) -> None:
-    """Test turning on SSID switch enables broadcast."""
+    """Test turning on SSID switch enables the SSID."""
     ssid_data = {
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": False,
+        "ssidEnable": False,
     }
     switch = _create_ssid_switch(hass, ssid_data)
 
@@ -159,6 +160,8 @@ async def test_ssid_switch_turn_on(hass: HomeAssistant) -> None:
     assert call_args[0][1] == "wlan_001"  # wlan_id
     assert call_args[0][2] == "ssid_001"  # ssid_id
     config = call_args[0][3]
+    assert config["ssidEnable"] is True
+    # Broadcast is untouched.
     assert config["broadcast"] is True
     # Verify all required fields are preserved
     assert config["vlanEnable"] is False
@@ -179,12 +182,12 @@ async def test_ssid_switch_turn_on(hass: HomeAssistant) -> None:
 
 
 async def test_ssid_switch_turn_off(hass: HomeAssistant) -> None:
-    """Test turning off SSID switch disables broadcast."""
+    """Test turning off SSID switch disables the SSID."""
     ssid_data = {
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
 
@@ -197,7 +200,9 @@ async def test_ssid_switch_turn_off(hass: HomeAssistant) -> None:
     assert call_args[0][1] == "wlan_001"  # wlan_id
     assert call_args[0][2] == "ssid_001"  # ssid_id
     config = call_args[0][3]
-    assert config["broadcast"] is False
+    assert config["ssidEnable"] is False
+    # Broadcast is untouched.
+    assert config["broadcast"] is True
     # Verify all required fields are preserved
     assert config["vlanEnable"] is False
     assert config["security"]["mode"] == "wpa2-personal"
@@ -220,7 +225,7 @@ async def test_ssid_switch_turn_on_permission_error(hass: HomeAssistant) -> None
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": False,
+        "ssidEnable": False,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     switch.coordinator.api_client.update_ssid_basic_config = AsyncMock(
@@ -240,7 +245,7 @@ async def test_ssid_switch_turn_off_api_error(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     switch.coordinator.api_client.update_ssid_basic_config = AsyncMock(
@@ -260,7 +265,7 @@ async def test_ssid_switch_async_update(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
 
@@ -271,7 +276,7 @@ async def test_ssid_switch_async_update(hass: HomeAssistant) -> None:
                 "ssidId": "ssid_001",
                 "wlanId": "wlan_001",
                 "ssidName": "HomeWiFi",
-                "broadcast": False,  # Changed to False
+                "ssidEnable": False,  # Changed to False
             }
         ],
         "site_id": "site_001",
@@ -290,7 +295,7 @@ async def test_ssid_switch_available(hass: HomeAssistant) -> None:
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
 
@@ -309,7 +314,7 @@ async def test_ssid_switch_turn_on_permission_error_1005(
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": False,
+        "ssidEnable": False,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     switch.coordinator.api_client.update_ssid_basic_config = AsyncMock(
@@ -328,7 +333,7 @@ async def test_ssid_switch_turn_off_permission_error_1005(
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     switch.coordinator.api_client.update_ssid_basic_config = AsyncMock(
@@ -347,7 +352,7 @@ async def test_ssid_switch_sanitize_vlan_mode_default(
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
 
@@ -356,7 +361,7 @@ async def test_ssid_switch_sanitize_vlan_mode_default(
         "wlanId": "wlan_001",
         "vlanId": 100,
         "vlanSetting": {"mode": 0, "customConfig": {"some": "data"}},
-        "broadcast": True,
+        "ssidEnable": True,
     }
     sanitized = switch._sanitize_ssid_config(detail)
     assert "vlanId" not in sanitized
@@ -369,14 +374,14 @@ async def test_ssid_switch_follows_coordinator_update(hass: HomeAssistant) -> No
         "ssidId": "ssid_001",
         "wlanId": "wlan_001",
         "ssidName": "HomeWiFi",
-        "broadcast": True,
+        "ssidEnable": True,
     }
     switch = _create_ssid_switch(hass, ssid_data)
     switch.async_write_ha_state = MagicMock()
     assert switch.is_on is True
 
     switch.coordinator.data = {
-        "ssids": [{**ssid_data, "broadcast": False}],
+        "ssids": [{**ssid_data, "ssidEnable": False}],
         "site_id": "site_001",
         "site_name": "Test Site",
     }
@@ -384,3 +389,30 @@ async def test_ssid_switch_follows_coordinator_update(hass: HomeAssistant) -> No
 
     assert switch.is_on is False
     switch.async_write_ha_state.assert_called_once()
+
+
+async def test_ssid_switch_ignores_broadcast_flag(hass: HomeAssistant) -> None:
+    """A disabled SSID reads off even though its broadcast flag is on."""
+    ssid_data = {
+        "ssidId": "ssid_001",
+        "wlanId": "wlan_001",
+        "ssidName": "vendeg",
+        "ssidEnable": False,
+        "broadcast": True,
+    }
+    switch = _create_ssid_switch(hass, ssid_data)
+
+    assert switch.is_on is False
+
+
+async def test_ssid_switch_translation_key(hass: HomeAssistant) -> None:
+    """The switch is named after the enabled state, not the broadcast flag."""
+    ssid_data = {
+        "ssidId": "ssid_001",
+        "wlanId": "wlan_001",
+        "ssidName": "HomeWiFi",
+        "ssidEnable": True,
+    }
+    switch = _create_ssid_switch(hass, ssid_data)
+
+    assert switch.translation_key == "ssid_enabled"

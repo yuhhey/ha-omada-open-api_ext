@@ -160,7 +160,7 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
     known_wan_port_keys: set[str] = set()
     known_vpn_binary_keys: set[str] = set()
     known_vpn_peer_binary_keys: set[str] = set()
-    known_ssid_keys: set[str] = set()
+    known_ssid_broadcast_keys: set[str] = set()
 
     for coordinator in coordinators.values():
 
@@ -235,8 +235,10 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
                 if vpn_peer_entities:
                     new_entities.extend(vpn_peer_entities)
 
-            # Site-wide "SSID enabled" sensors for new SSIDs.
-            new_entities.extend(_build_ssid_enabled_sensors(coord, known_ssid_keys))
+            # Site-wide "SSID broadcast" sensors for new SSIDs.
+            new_entities.extend(
+                _build_ssid_broadcast_sensors(coord, known_ssid_broadcast_keys)
+            )
 
             if new_entities:
                 async_add_entities(new_entities)
@@ -290,10 +292,10 @@ async def async_setup_entry(  # pylint: disable=too-many-statements
         entry.async_on_unload(client_coord.async_add_listener(_async_check_new_clients))
 
 
-def _build_ssid_enabled_sensors(
+def _build_ssid_broadcast_sensors(
     coord: OmadaSiteCoordinator, known_keys: set[str]
 ) -> list[BinarySensorEntity]:
-    """Return SSID enabled sensors for SSIDs not seen before."""
+    """Return SSID broadcast sensors for SSIDs not seen before."""
     entities: list[BinarySensorEntity] = []
     ssids = coord.data.get("ssids", []) if coord.data else []
     for ssid in ssids:
@@ -304,7 +306,7 @@ def _build_ssid_enabled_sensors(
         if key in known_keys:
             continue
         known_keys.add(key)
-        entities.append(OmadaSsidEnabledBinarySensor(coord, ssid))
+        entities.append(OmadaSsidBroadcastBinarySensor(coord, ssid))
     return entities
 
 
@@ -555,31 +557,32 @@ class OmadaClientBinarySensor(
         return self.entity_description.available_fn(client_data)
 
 
-class OmadaSsidEnabledBinarySensor(
+class OmadaSsidBroadcastBinarySensor(
     OmadaEntity[OmadaSiteCoordinator],
     BinarySensorEntity,
 ):
-    """Whether an SSID is enabled in the site WLAN configuration (``ssidEnable``).
+    """Whether an SSID is broadcast in the site WLAN configuration.
 
-    An SSID switched off here is not served by any AP, while its broadcast
-    flag (the SSID broadcast switch) and per-AP overrides may still read on.
+    This is the ``broadcast`` flag: off means the SSID is hidden. It says nothing
+    about whether the SSID is served at all, which is the SSID enabled switch.
     """
 
     _attr_has_entity_name = True
-    _attr_translation_key = "ssid_enabled"
+    _attr_translation_key = "ssid_broadcast"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(
         self,
         coordinator: OmadaSiteCoordinator,
         ssid_data: dict[str, Any],
     ) -> None:
-        """Initialize the SSID enabled binary sensor."""
+        """Initialize the SSID broadcast binary sensor."""
         super().__init__(coordinator)
         self._ssid_id: str = ssid_data.get("ssidId", "")
         ssid_name = ssid_data.get("ssidName", ssid_data.get("name", "Unknown SSID"))
         self._attr_translation_placeholders = {"ssid_name": ssid_name}
         self._attr_unique_id = (
-            f"omada_open_api_{coordinator.site_id}_ssid_{self._ssid_id}_enabled"
+            f"omada_open_api_{coordinator.site_id}_ssid_{self._ssid_id}_broadcast"
         )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"site_{coordinator.site_id}")},
@@ -594,9 +597,9 @@ class OmadaSsidEnabledBinarySensor(
 
     @property
     def is_on(self) -> bool:
-        """Return True when the SSID is enabled in the WLAN configuration."""
+        """Return True when the SSID is broadcast (not hidden)."""
         ssid = self._get_ssid()
-        return bool(ssid.get("ssidEnable", True)) if ssid else False
+        return bool(ssid.get("broadcast", True)) if ssid else False
 
     @property
     def available(self) -> bool:
